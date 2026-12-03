@@ -13,7 +13,7 @@ use crate::monitor::{Monitor, Rect};
 
 /// X11 cannot address a larger screen.
 const MAX_SIDE: u32 = 32_767;
-const THUMB_SIDE: u32 = 320;
+const THUMB_SIDE: u32 = 480;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
@@ -100,6 +100,7 @@ pub fn thumbnail(path: &Path, cache: &Path) -> Result<Thumb, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     hash.update(path.as_os_str().as_encoded_bytes());
+    hash.update(THUMB_SIDE.to_le_bytes());
     hash.update(meta.len().to_le_bytes());
     if let Ok(age) = meta.modified().map(|m| m.duration_since(UNIX_EPOCH)) {
         hash.update(age.unwrap_or_default().as_nanos().to_le_bytes());
@@ -327,7 +328,7 @@ mod tests {
         let cache = dir.path().join("cache");
         solid(&path, 1000, 500, RED);
         let first = thumbnail(&path, &cache).unwrap();
-        assert_eq!(first.image.dimensions(), (320, 160));
+        assert_eq!(first.image.dimensions(), (480, 240));
         assert_eq!(first.source, (1000, 500));
         // Prove the second call reads the cache: change what is cached.
         let cached = std::fs::read_dir(&cache)
@@ -335,7 +336,7 @@ mod tests {
             .map(|e| e.unwrap().path())
             .find(|p| p.extension().is_some_and(|e| e == "png"))
             .unwrap();
-        solid(&cached, 320, 160, BLUE);
+        solid(&cached, 480, 240, BLUE);
         let second = thumbnail(&path, &cache).unwrap();
         assert_eq!(*second.image.get_pixel(0, 0), BLUE);
         assert_eq!(second.source, (1000, 500));

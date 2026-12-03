@@ -230,12 +230,11 @@ fn show(app: &App, snapshot: Snapshot) {
         .into_iter()
         .map(|(path, thumb)| Item {
             name: file_name(&path).into(),
+            path: path.to_string_lossy().into_owned().into(),
             readable: thumb.is_some(),
             thumb: thumb.map(|t| picture(&t)).unwrap_or_default(),
         })
         .collect();
-    let selected = app.get_selected() as usize;
-    app.set_fit(screens.get(selected).map_or(0, |s| s.fit));
     app.set_aspect(snapshot.aspect);
     app.set_screens(refresh(app.get_screens(), screens));
     app.set_library(refresh(app.get_library(), library));
@@ -270,6 +269,12 @@ fn screen_data(s: Screen, thumb: Option<Thumb>) -> ScreenData {
             .photo
             .as_ref()
             .map(|(p, _)| file_name(p))
+            .unwrap_or_default()
+            .into(),
+        path: s
+            .photo
+            .as_ref()
+            .map(|(p, _)| p.to_string_lossy().into_owned())
             .unwrap_or_default()
             .into(),
         fit: FITS.iter().position(|f| *f == fit).unwrap_or(0) as i32,

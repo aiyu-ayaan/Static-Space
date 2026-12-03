@@ -15,8 +15,9 @@ written in Rust. The first priority is low RAM and VRAM. Licence: GPL-3.0-only.
 
 ## State
 
-M1 photo wallpaper works on GNOME X11 from the command line. Open: CI run (nothing
-pushed yet) and the logout/login check.
+M1 photo wallpaper works on GNOME X11. The photo settings window (part of M5) is
+on branch `m5-ui`. Open: Debian package, logout/login check, video (M2 to M4).
+The default branch is `master`.
 
 ## Architecture
 

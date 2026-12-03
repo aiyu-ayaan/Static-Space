@@ -3,14 +3,17 @@
 Photo and video wallpaper, per monitor, for Linux and Windows. Low RAM and VRAM
 come first.
 
-Today: a different photo on each monitor on GNOME X11, from the command line,
-with no process left running. Video, the settings window and Windows support are
-not built yet. See [the tasks](development/TODO.md) and
+Today: a different photo on each monitor on GNOME X11, from a window or the
+command line, with no process left running once it is closed. Video and Windows
+support are not built yet. See [the tasks](development/TODO.md) and
 [the design](development/docs/2026-12-03-static-space-design.md).
+
+![Settings window](development/docs/images/window-dark.png)
 
 ## Use
 
-Needs a Rust toolchain.
+Needs a Rust toolchain, `libfontconfig1-dev` to build, and `zenity` for the file
+dialog. Run `static-space` with no arguments to open the window.
 
 ```sh
 cargo build --release

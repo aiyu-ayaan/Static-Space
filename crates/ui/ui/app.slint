@@ -1,4 +1,4 @@
-import { Button, ComboBox, ScrollView, Palette } from "std-widgets.slint";
+import { ScrollView, Palette } from "std-widgets.slint";
 
 export struct ScreenData {
     connector: string,
@@ -8,6 +8,7 @@ export struct ScreenData {
     resolution: string,
     status: string,
     file: string,
+    path: string,
     fit: int,
     has-photo: bool,
     has-preview: bool,
@@ -18,50 +19,66 @@ export struct ScreenData {
 
 export struct Item {
     name: string,
+    path: string,
     readable: bool,
     thumb: image,
 }
 
-// Tokens from the design document.
+// Colours from development/docs/2026-12-03-ui-redesign.md.
 global Theme {
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
-    out property <color> background: dark ? #1e1f22 : #f4f5f7;
-    out property <color> surface: dark ? #2a2c30 : #ffffff;
-    out property <color> text: dark ? #f1f2f4 : #1a1c1f;
-    out property <color> muted: dark ? #a9adb5 : #565b64;
-    out property <color> selection: dark ? #f2a93b : #8a5300;
+    out property <color> background: dark ? #0e1118 : #f4f6fa;
+    out property <color> surface: dark ? #161b26 : #ffffff;
+    out property <color> border: dark ? #2a3242 : #d5dbe6;
+    out property <color> text: dark ? #eef1f7 : #141821;
+    out property <color> muted: dark ? #99a2b4 : #515a6b;
+    out property <color> accent: dark ? #2a6bdb : #1d5fcc;
+    out property <color> selection: dark ? #5c9dff : #1d5fcc;
     out property <color> error: dark ? #ff8a80 : #b3261e;
 }
 
 component Label inherits Text {
     color: Theme.text;
     overflow: elide;
+    font-size: 13px;
 }
 
 component Muted inherits Label {
     color: Theme.muted;
+    font-size: 12px;
+}
+
+component Title inherits Label {
+    font-size: 17px;
+    font-weight: 700;
 }
 
 // A clickable area that also works with Tab, Enter and Space.
 component Pressable inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
-    out property <bool> focused: scope.has-focus;
+    in property <bool> enabled: true;
+    in property <length> radius: 8px;
+    in property <color> outline: Theme.border;
+    out property <bool> hovered: touch.has-hover && root.enabled;
     callback activated();
     callback gained-focus();
 
-    background: Theme.surface;
-    border-radius: 6px;
+    border-radius: root.radius;
     accessible-role: button;
     accessible-label: root.label;
-    accessible-action-default => { root.activated(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled { root.activated(); }
+    }
 
     scope := FocusScope {
+        enabled: root.enabled;
         changed has-focus => {
             if self.has-focus { root.gained-focus(); }
         }
         key-pressed(event) => {
-            if event.text == Key.Return || event.text == " " {
+            if root.enabled && (event.text == Key.Return || event.text == " ") {
                 root.activated();
                 return accept;
             }
@@ -69,17 +86,21 @@ component Pressable inherits Rectangle {
         }
     }
 
-    TouchArea {
+    touch := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { scope.focus(); root.activated(); }
+        clicked => {
+            scope.focus();
+            root.activated();
+        }
     }
 
     @children
 
     Rectangle {
-        border-radius: 6px;
+        border-radius: root.radius;
         border-width: root.selected ? 3px : 1px;
-        border-color: root.selected ? Theme.selection : Theme.muted;
+        border-color: root.selected ? Theme.selection : root.hovered ? Theme.muted : root.outline;
     }
 
     // Focus ring, outside the element so it differs from selection by shape.
@@ -88,9 +109,71 @@ component Pressable inherits Rectangle {
         y: -4px;
         width: root.width + 8px;
         height: root.height + 8px;
-        border-radius: 9px;
+        border-radius: root.radius + 4px;
         border-width: 2px;
         border-color: Theme.selection;
+    }
+}
+
+component PushButton inherits Pressable {
+    in property <string> text;
+    in property <bool> primary;
+
+    label: root.text;
+    height: 36px;
+    min-width: caption.preferred-width + 28px;
+    background: root.primary ? (root.hovered ? Theme.accent.brighter(15%) : Theme.accent) : (root.hovered ? Theme.border : Theme.surface);
+    outline: root.primary ? transparent : Theme.border;
+    opacity: root.enabled ? 1 : 45%;
+
+    caption := Label {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        color: root.primary ? white : Theme.text;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component NavEntry inherits Rectangle {
+    in property <string> text;
+    in property <string> note;
+    in property <bool> current;
+
+    height: 38px;
+    border-radius: 8px;
+    background: root.current ? Theme.border : transparent;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text + (root.current ? ", current page" : ", " + root.note);
+
+    // Bar beside the current page, so it is not marked by fill colour alone.
+    if root.current: Rectangle {
+        x: 0;
+        y: 9px;
+        width: 3px;
+        height: parent.height - 18px;
+        border-radius: 2px;
+        background: Theme.selection;
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 6px;
+        Label {
+            text: root.text;
+            color: root.current ? Theme.text : Theme.muted;
+            font-weight: root.current ? 700 : 400;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Muted {
+            text: root.note;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -102,9 +185,6 @@ export component App inherits Window {
     in property <bool> busy;
     in property <bool> picking;
     in-out property <int> selected;
-    // Value of the fit dropdown. The dropdown writes to it, so it is set
-    // again on every selection change and snapshot.
-    in-out property <int> fit;
     // True once the first snapshot has arrived.
     in property <bool> loaded;
 
@@ -119,130 +199,242 @@ export component App inherits Window {
     callback snapshot-ready();
 
     title: "Static-Space";
-    min-width: 760px;
-    min-height: 560px;
-    preferred-width: 960px;
-    preferred-height: 680px;
+    min-width: 860px;
+    min-height: 600px;
+    preferred-width: 1100px;
+    preferred-height: 720px;
     background: Theme.background;
 
-    VerticalLayout {
-        padding: 20px;
-        spacing: 16px;
+    HorizontalLayout {
+        // Sidebar
+        Rectangle {
+            width: 180px;
+            background: Theme.surface;
 
-        HorizontalLayout {
-            Label {
-                text: "Static-Space";
-                font-size: 20px;
-                font-weight: 700;
+            VerticalLayout {
+                padding: 10px;
+                padding-top: 18px;
+                spacing: 4px;
+                alignment: start;
+
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-bottom: 18px;
+                    spacing: 10px;
+                    alignment: start;
+                    // Mark: a portrait and a landscape screen.
+                    Rectangle {
+                        width: 24px;
+                        height: 20px;
+                        Rectangle { x: 0; y: 0; width: 8px; height: 20px; border-radius: 2px; border-width: 2px; border-color: Theme.muted; }
+                        Rectangle { x: 10px; y: 5px; width: 14px; height: 11px; border-radius: 2px; background: Theme.selection; }
+                    }
+                    Label {
+                        text: "Static-Space";
+                        font-size: 15px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                NavEntry { text: "Library"; current: true; }
+                NavEntry { text: "Performance"; note: "with video"; }
             }
-            Muted {
-                text: root.busy ? "Applying…" : "";
-                horizontal-alignment: right;
-                vertical-alignment: center;
-            }
+
+            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
         }
 
-        // The monitor map, drawn to scale.
-        Rectangle {
-            min-height: 220px;
-            vertical-stretch: 3;
+        VerticalLayout {
+            // Monitors and the inspector for the selected one.
+            Rectangle {
+                vertical-stretch: 2;
+                min-height: 290px;
 
-            map := Rectangle {
-                width: min(parent.width - 8px, (parent.height - 8px) * root.aspect);
-                height: self.width / root.aspect;
-
-                for screen[index] in root.screens: Pressable {
-                    x: map.width * screen.x + 3px;
-                    y: map.height * screen.y + 3px;
-                    width: map.width * screen.w - 6px;
-                    height: map.height * screen.h - 6px;
-                    selected: index == root.selected;
-                    label: "Monitor " + screen.connector + ", " + screen.status
-                        + (self.selected ? ", selected" : "");
-                    activated => {
-                        root.selected = index;
-                        root.fit = screen.fit;
-                    }
+                HorizontalLayout {
+                    padding: 20px;
+                    spacing: 20px;
 
                     Rectangle {
-                        clip: true;
-                        border-radius: 6px;
-                        if screen.has-preview: Image {
-                            x: parent.width * screen.px;
-                            y: parent.height * screen.py;
-                            width: parent.width * screen.pw;
-                            height: parent.height * screen.ph;
-                            source: screen.preview;
-                            image-fit: fill;
-                        }
-                        Rectangle {
-                            y: parent.height - self.height;
-                            height: caption.preferred-height;
-                            background: Theme.surface;
-                            caption := VerticalLayout {
-                                padding: 6px;
-                                Label {
-                                    text: screen.connector + (screen.primary ? " (primary)" : "");
-                                    font-weight: 600;
-                                }
-                                Muted {
-                                    text: screen.status;
-                                    font-size: 11px;
+                        horizontal-stretch: 1;
+
+                        map := Rectangle {
+                            width: min(parent.width, parent.height * root.aspect);
+                            height: self.width / root.aspect;
+
+                            for screen[index] in root.screens: Pressable {
+                                x: map.width * screen.x + 2px;
+                                y: map.height * screen.y + 2px;
+                                width: map.width * screen.w - 4px;
+                                height: map.height * screen.h - 4px;
+                                radius: 6px;
+                                background: Theme.surface;
+                                selected: index == root.selected;
+                                label: "Monitor " + screen.connector + ", " + screen.status
+                                    + (self.selected ? ", selected" : "");
+                                activated => { root.selected = index; }
+
+                                Rectangle {
+                                    clip: true;
+                                    if screen.has-preview: Image {
+                                        x: parent.width * screen.px;
+                                        y: parent.height * screen.py;
+                                        width: parent.width * screen.pw;
+                                        height: parent.height * screen.ph;
+                                        source: screen.preview;
+                                        image-fit: fill;
+                                    }
+                                    if !screen.has-preview: Muted {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: screen.status;
+                                        wrap: word-wrap;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    // Name tag over the picture.
+                                    Rectangle {
+                                        x: 7px;
+                                        y: parent.height - self.height - 7px;
+                                        width: min(tag.preferred-width, parent.width - 14px);
+                                        height: tag.preferred-height;
+                                        border-radius: 5px;
+                                        background: #000000b8;
+                                        tag := HorizontalLayout {
+                                            padding: 4px;
+                                            padding-left: 7px;
+                                            padding-right: 7px;
+                                            Text {
+                                                text: screen.connector + (screen.primary ? " ★" : "");
+                                                color: white;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+
+                    Rectangle {
+                        width: 248px;
+
+                        if root.has-selection: VerticalLayout {
+                            alignment: center;
+                            spacing: 6px;
+
+                            Title { text: root.current.connector; }
+                            Muted { text: root.current.resolution + (root.current.primary ? " · primary" : ""); }
+                            Rectangle { height: 4px; }
+                            Label { text: root.current.has-photo ? root.current.file : root.current.status; }
+                            if root.current.has-photo: Muted { text: root.current.status; }
+                            Rectangle { height: 8px; }
+                            Muted { text: "Fit"; }
+                            Rectangle {
+                                height: 38px;
+                                border-radius: 10px;
+                                background: Theme.surface;
+                                opacity: root.current.has-photo ? 1 : 45%;
+
+                                HorizontalLayout {
+                                    padding: 4px;
+                                    spacing: 4px;
+                                    for name[index] in ["Fill", "Fit", "Stretch", "Center"]: Pressable {
+                                        property <bool> chosen: root.current.fit == index;
+                                        enabled: root.current.has-photo;
+                                        radius: 7px;
+                                        label: "Fit: " + name + (self.chosen ? ", chosen" : "");
+                                        background: self.chosen ? Theme.accent : self.hovered ? Theme.border : transparent;
+                                        outline: transparent;
+                                        activated => { root.set-fit(index); }
+                                        Label {
+                                            width: 100%;
+                                            height: 100%;
+                                            text: name;
+                                            color: parent.chosen ? white : Theme.muted;
+                                            font-weight: parent.chosen ? 700 : 400;
+                                            font-size: 12px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                            Rectangle { height: 4px; }
+                            PushButton {
+                                text: "Remove";
+                                enabled: root.current.has-photo;
+                                activated => { root.remove(); }
+                            }
+                        }
+                    }
                 }
+
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
             }
-        }
 
-        HorizontalLayout {
-            spacing: 16px;
-            vertical-stretch: 2;
-            // Room for every control of the monitor panel.
-            min-height: 240px;
-
+            // Library
             VerticalLayout {
-                spacing: 10px;
-                horizontal-stretch: 1;
+                vertical-stretch: 3;
+                padding: 20px;
+                padding-top: 14px;
+                spacing: 12px;
 
                 HorizontalLayout {
-                    spacing: 12px;
-                    Label {
+                    spacing: 10px;
+                    Title {
                         text: "Library";
-                        font-weight: 600;
                         vertical-alignment: center;
                     }
-                    Rectangle { horizontal-stretch: 1; }
-                    Button {
-                        text: "Add files";
+                    Muted {
+                        text: root.busy ? "Applying…" : root.library.length == 0 ? "" : root.library.length == 1 ? "1 photo" : root.library.length + " photos";
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    PushButton {
+                        text: "+ Add files";
+                        primary: true;
                         enabled: !root.picking;
-                        clicked => { root.add-files(); }
+                        activated => { root.add-files(); }
                     }
                 }
 
-                if root.loaded && root.library.length == 0: Muted {
-                    text: "No photos yet. Add files, then pick one for the selected monitor.";
-                    wrap: word-wrap;
+                if root.loaded && root.library.length == 0: Rectangle {
                     vertical-stretch: 1;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    Muted {
+                        width: parent.width - 40px;
+                        text: "No photos yet. Add files, then pick one for the selected monitor.";
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
 
                 if root.library.length > 0: scroll := ScrollView {
                     vertical-stretch: 1;
-                    property <length> cell: 132px;
-                    property <int> columns: max(1, floor(self.visible-width / self.cell));
+                    property <length> gap: 12px;
+                    property <int> columns: max(1, floor(self.visible-width / 184px));
+                    // 16px stay free for the scroll bar.
+                    property <length> tile-width: (self.visible-width - 20px - (self.columns - 1) * self.gap) / self.columns;
+                    property <length> tile-height: self.tile-width * 9 / 16;
                     content-width: self.visible-width;
-                    content-height: ceil(root.library.length / self.columns) * 108px + 8px;
+                    content-height: ceil(root.library.length / self.columns) * (self.tile-height + self.gap) + 8px;
 
                     for item[index] in root.library: Pressable {
-                        x: mod(index, scroll.columns) * scroll.cell + 6px;
-                        y: floor(index / scroll.columns) * 108px + 6px;
-                        width: scroll.cell - 12px;
-                        height: 96px;
-                        label: item.readable ? "Use " + item.name : item.name + ", cannot be read";
-                        activated => {
-                            if item.readable { root.assign(index); }
-                        }
+                        property <bool> in-use: root.has-selection && root.current.has-photo && root.current.path == item.path;
+                        x: mod(index, scroll.columns) * (scroll.tile-width + scroll.gap) + 4px;
+                        y: floor(index / scroll.columns) * (scroll.tile-height + scroll.gap) + 4px;
+                        width: scroll.tile-width;
+                        height: scroll.tile-height;
+                        radius: 10px;
+                        background: Theme.surface;
+                        enabled: item.readable;
+                        selected: self.in-use;
+                        label: !item.readable ? item.name + ", cannot be read" : self.in-use ? item.name + ", in use" : "Use " + item.name;
+                        activated => { root.assign(index); }
                         // Keep the keyboard focus in view.
                         gained-focus => {
                             if self.y + scroll.content-y < 0 {
@@ -252,72 +444,68 @@ export component App inherits Window {
                             }
                         }
 
-                        VerticalLayout {
-                            padding: 5px;
-                            spacing: 3px;
+                        Rectangle {
+                            clip: true;
+                            border-radius: 10px;
                             if item.readable: Image {
+                                width: 100%;
+                                height: 100%;
                                 source: item.thumb;
-                                image-fit: contain;
-                                height: 66px;
+                                image-fit: cover;
                             }
                             if !item.readable: Muted {
-                                text: "Cannot be read";
-                                height: 66px;
+                                width: 100%;
+                                height: 100%;
+                                text: "Cannot be read\n" + item.name;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
-                            Muted {
-                                text: item.name;
-                                font-size: 11px;
-                                horizontal-alignment: center;
+                            if item.readable: Rectangle {
+                                y: parent.height - self.height;
+                                height: 36px;
+                                background: @linear-gradient(180deg, #00000000 0%, #000000d0 100%);
+                                Text {
+                                    x: 10px;
+                                    width: parent.width - 20px;
+                                    height: parent.height - 9px;
+                                    text: item.name;
+                                    color: white;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                    vertical-alignment: bottom;
+                                }
+                            }
+                            if parent.in-use: Rectangle {
+                                x: 8px;
+                                y: 8px;
+                                width: 54px;
+                                height: 20px;
+                                border-radius: 5px;
+                                background: Theme.accent;
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "In use";
+                                    color: white;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            Rectangle {
-                width: 240px;
-                background: Theme.surface;
-                border-radius: 8px;
-
-                if root.has-selection: VerticalLayout {
-                    padding: 14px;
-                    spacing: 8px;
-                    alignment: start;
-
-                    Label {
-                        text: root.current.connector;
-                        font-weight: 600;
-                    }
-                    Muted { text: root.current.resolution; }
-                    Label {
-                        text: root.current.has-photo ? root.current.file : root.current.status;
-                    }
-                    if root.current.has-photo: Muted { text: root.current.status; }
-                    Muted { text: "Fit"; }
-                    ComboBox {
-                        model: ["Fill", "Fit", "Stretch", "Center"];
-                        current-index <=> root.fit;
-                        enabled: root.current.has-photo;
-                        accessible-label: "Fit";
-                        selected => { root.set-fit(self.current-index); }
-                    }
-                    Button {
-                        text: "Remove";
-                        enabled: root.current.has-photo;
-                        clicked => { root.remove(); }
-                    }
+                if root.error != "": Text {
+                    text: "Error: " + root.error;
+                    color: Theme.error;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    max-height: 76px;
+                    overflow: elide;
                 }
             }
-        }
-
-        if root.error != "": Text {
-            text: "Error: " + root.error;
-            color: Theme.error;
-            wrap: word-wrap;
-            max-height: 80px;
-            overflow: elide;
         }
     }
 }

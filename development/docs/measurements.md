@@ -77,3 +77,22 @@ come first. The price is CPU: about 15% of a core against 3% with NVDEC.
 
 The daemon used no CPU tick in 10 s and maps no mpv or GPU library (`ldd`).
 Single run.
+
+## GPU route for heavy videos (2026-12-03, release build, real desktop)
+
+Real clips at 60 fps on the 2560x1440 monitor, GTX 1650. One run each. CPU is
+percent of one core. "Before" is `vo=xv` with software decode on two threads,
+measured through Python, which adds some RSS.
+
+| Clip | Before: CPU, RSS, dropped frames | Now: CPU, RSS, VRAM |
+|---|---|---|
+| 2560x1440 | 75%, 146 MB, 0 | 6%, 326 MB, 404 MB (before the spare-frame limit) |
+| 3840x2160 | 157%, 228 MB, 31 in 12 s | 7%, 383 MB, 646 MB |
+| 1920x1080, 30 fps | software route kept | 27%, 114 MB, not listed |
+
+`auto` uses the GPU only above about 1080p at 30 fps and only with the NVIDIA
+driver. It trades RAM and VRAM for CPU and smoothness. `software` keeps the old
+route. Spare decoded frames are limited to three: one lowered 4K VRAM from 1100 MB to
+646-770 MB but ran out of surfaces on one clip; three gave 712-804 MB and no errors. A 4.8 s 4K
+clip still hitches up to 100 ms at its loop point. First frame after a restart: 0.2 to 0.8 s, with the wallpaper
+showing instead of black.

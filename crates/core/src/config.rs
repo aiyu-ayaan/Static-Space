@@ -49,6 +49,70 @@ pub enum Fit {
     Center,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecodeMode {
+    #[default]
+    Auto,
+    Integrated,
+    Discrete,
+    Software,
+}
+
+impl DecodeMode {
+    pub const ALL: [DecodeMode; 4] = [
+        DecodeMode::Auto,
+        DecodeMode::Integrated,
+        DecodeMode::Discrete,
+        DecodeMode::Software,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DecodeMode::Auto => "auto",
+            DecodeMode::Integrated => "integrated",
+            DecodeMode::Discrete => "discrete",
+            DecodeMode::Software => "software",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Performance {
+    /// Pause a monitor's video when a fullscreen or maximised window covers it.
+    pub pause_when_covered: bool,
+    /// Pause when the screen is locked or the session is inactive.
+    pub pause_on_lock: bool,
+    /// Pause while running on battery power.
+    pub pause_on_battery: bool,
+    /// Pause after this many minutes without input. `0` disables idle pause.
+    pub idle_pause_minutes: u32,
+    /// Stop the player after a video stays paused for this many seconds. `0` disables teardown.
+    pub teardown_grace_secs: u32,
+    /// Video decoding path preference.
+    pub decode: DecodeMode,
+}
+
+impl Default for Performance {
+    fn default() -> Self {
+        Self {
+            pause_when_covered: true,
+            pause_on_lock: true,
+            pause_on_battery: true,
+            idle_pause_minutes: 5,
+            teardown_grace_secs: 30,
+            decode: DecodeMode::Auto,
+        }
+    }
+}
+
+impl Performance {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assignment {
     pub kind: Kind,
@@ -62,6 +126,9 @@ pub struct Config {
     /// Photos and videos the person added in the window. Kept first: TOML wants values before tables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library: Vec<PathBuf>,
+    /// Power and performance rules for video wallpapers.
+    #[serde(default, skip_serializing_if = "Performance::is_default")]
+    pub performance: Performance,
     /// One photo stretched over all monitors. Overrides `monitor` while set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<Assignment>,
@@ -180,5 +247,25 @@ mod tests {
         let error = Config::load(&path).unwrap_err();
         assert!(error.to_string().contains("config.toml"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "monitor = 5");
+    }
+
+    #[test]
+    fn performance_round_trips_and_defaults_when_omitted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut config = Config::default();
+        config.performance.pause_on_battery = false;
+        config.performance.idle_pause_minutes = 15;
+        config.performance.teardown_grace_secs = 60;
+        config.performance.decode = DecodeMode::Integrated;
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), config);
+
+        // Omitting [performance] yields defaults.
+        std::fs::write(&path, "library = []\n").unwrap();
+        assert_eq!(
+            Config::load(&path).unwrap().performance,
+            Performance::default()
+        );
     }
 }

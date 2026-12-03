@@ -16,8 +16,9 @@ use crate::PlatformError;
 /// A desktop window over one monitor that lets every click through.
 /// Dropping it closes the connection, which destroys the window.
 pub struct VideoWindow {
-    _connection: RustConnection,
+    connection: RustConnection,
     id: u32,
+    opacity: u32,
 }
 
 impl VideoWindow {
@@ -27,6 +28,15 @@ impl VideoWindow {
 
     pub fn id(&self) -> u32 {
         self.id
+    }
+
+    /// Makes the window visible. It starts see-through, so the wallpaper
+    /// shows instead of black until the first frame is drawn.
+    pub fn show(&self) -> Result<(), PlatformError> {
+        self.connection
+            .delete_property(self.id, self.opacity)
+            .and_then(|_| self.connection.flush())
+            .map_err(|e| PlatformError::Desktop(format!("video window: {e}")))
     }
 }
 
@@ -108,6 +118,8 @@ fn create(rect: Rect) -> Result<VideoWindow, Box<dyn std::error::Error>> {
         AtomEnum::STRING,
         b"static-spaced\0static-space\0",
     )?;
+    let opacity = atom("_NET_WM_WINDOW_OPACITY")?;
+    c.change_property32(PropMode::REPLACE, id, opacity, AtomEnum::CARDINAL, &[0])?;
     // An empty input shape also covers the child window the player creates.
     c.shape_rectangles(
         shape::SO::SET,
@@ -123,5 +135,9 @@ fn create(rect: Rect) -> Result<VideoWindow, Box<dyn std::error::Error>> {
     c.configure_window(id, &ConfigureWindowAux::new().stack_mode(StackMode::BELOW))?;
     // A round trip, so the window exists before the player asks for it.
     c.get_input_focus()?.reply()?;
-    Ok(VideoWindow { _connection: c, id })
+    Ok(VideoWindow {
+        connection: c,
+        id,
+        opacity,
+    })
 }

@@ -48,8 +48,7 @@ impl Desktop for Gnome {
     }
 
     fn sync_video(&self, wanted: bool) -> Result<(), PlatformError> {
-        if let Ok(mut daemon) = UnixStream::connect(socket_path()?) {
-            writeln!(daemon, "{}", ipc::RELOAD)?;
+        if self.send_video_command(ipc::RELOAD)? {
             return Ok(());
         }
         if !wanted {
@@ -69,6 +68,14 @@ impl Desktop for Gnome {
                 PlatformError::Desktop(format!("cannot start {}: {e}", program.display()))
             })?;
         Ok(())
+    }
+
+    fn send_video_command(&self, command: &str) -> Result<bool, PlatformError> {
+        if let Ok(mut daemon) = UnixStream::connect(socket_path()?) {
+            writeln!(daemon, "{command}")?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn run_at_login(&self) -> Result<(), PlatformError> {
@@ -232,7 +239,7 @@ fn autostart_entry(exe: &Path) -> String {
         }
         quoted.push(c);
     }
-    format!("[Desktop Entry]\nType=Application\nName=Static-Space\nExec=\"{quoted}\" apply\n")
+    format!("[Desktop Entry]\nType=Application\nName=Static-Space\nExec=\"{quoted}\" login\n")
 }
 
 #[cfg(test)]
@@ -299,7 +306,7 @@ mod tests {
     fn autostart_entry_quotes_the_path() {
         let entry = autostart_entry(Path::new("/a b/$x%/static-space"));
         assert!(
-            entry.contains("\nExec=\"/a b/\\\\$x%%/static-space\" apply\n"),
+            entry.contains("\nExec=\"/a b/\\\\$x%%/static-space\" login\n"),
             "{entry}"
         );
     }

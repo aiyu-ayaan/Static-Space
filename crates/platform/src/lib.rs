@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
 use static_space_core::compose::{ComposeError, Failure, Slot};
-use static_space_core::config::Fit;
+use static_space_core::config::{Config, Fit, Kind};
 use static_space_core::monitor::Monitor;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+pub mod linux_signals;
 #[cfg(target_os = "linux")]
 mod linux_video;
 #[cfg(not(target_os = "linux"))]
@@ -55,6 +57,11 @@ pub trait Desktop {
     /// Tells a running video daemon the config changed, and starts one when
     /// `wanted` and none runs.
     fn sync_video(&self, wanted: bool) -> Result<(), PlatformError>;
+    /// Sends one IPC command line to a running video daemon. Returns `Ok(true)`
+    /// if the daemon was reachable.
+    fn send_video_command(&self, _command: &str) -> Result<bool, PlatformError> {
+        Ok(false)
+    }
 }
 
 pub fn desktop() -> Result<Box<dyn Desktop>, PlatformError> {
@@ -68,18 +75,66 @@ pub fn config_path() -> Result<PathBuf, PlatformError> {
     Ok(dirs()?.config_dir().join("config.toml"))
 }
 
-/// Where the daemon listens.
+/// Where the daemon listens. Isolated per custom `XDG_CONFIG_HOME` so test runs
+/// never hijack the user's running daemon socket.
 pub fn socket_path() -> Result<PathBuf, PlatformError> {
     let base = directories::BaseDirs::new().ok_or(PlatformError::NoHome)?;
     let dir = base.runtime_dir().ok_or(PlatformError::Unsupported(
         "a session without XDG_RUNTIME_DIR",
     ))?;
-    Ok(dir.join("static-space.sock"))
+    let name = match std::env::var_os("XDG_CONFIG_HOME") {
+        Some(custom)
+            if !custom.is_empty() && Path::new(&custom) != base.home_dir().join(".config") =>
+        {
+            format!(
+                "static-space-{:016x}.sock",
+                fnv1a_64(custom.as_encoded_bytes())
+            )
+        }
+        _ => "static-space.sock".into(),
+    };
+    Ok(dir.join(name))
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
 }
 
 /// Where thumbnails are kept.
 pub fn cache_dir() -> Result<PathBuf, PlatformError> {
     Ok(dirs()?.cache_dir().into())
+}
+
+/// Where the last frame of `video` on `monitor_id` is kept.
+pub fn still_file(cache: &Path, monitor_id: &str, video: &Path) -> PathBuf {
+    let safe: String = monitor_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let hash = fnv1a_64(video.as_os_str().as_encoded_bytes());
+    cache.join("stills").join(format!("{safe}-{hash:016x}.png"))
+}
+
+/// Gives video monitors their last frame, so the wallpaper below is not black.
+pub fn fill_stills(cache: &Path, config: &Config, monitors: &[Monitor], slots: &mut [Slot]) {
+    if slots.len() != monitors.len() || config.span.is_some() {
+        return;
+    }
+    for (monitor, slot) in monitors.iter().zip(slots) {
+        if let Some(a) = config.monitor.get(&monitor.id)
+            && a.kind == Kind::Video
+        {
+            let still = still_file(cache, &monitor.id, &a.path);
+            if still.is_file() {
+                slot.photo = Some((still, a.fit));
+            }
+        }
+    }
 }
 
 fn dirs() -> Result<ProjectDirs, PlatformError> {
@@ -102,6 +157,42 @@ pub fn file_uri(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stills_fill_only_the_video_they_were_taken_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let rect = static_space_core::monitor::Rect {
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 8,
+        };
+        let monitors = [Monitor {
+            id: "edid:1".into(),
+            connector: "DP-0".into(),
+            rect,
+            primary: true,
+        }];
+        let mut config = Config::default();
+        let mut set = |path: &str| {
+            config.monitor.insert(
+                "edid:1".into(),
+                static_space_core::config::Assignment {
+                    kind: Kind::Video,
+                    path: path.into(),
+                    fit: Fit::Fill,
+                },
+            );
+            let mut slots = [Slot { rect, photo: None }];
+            fill_stills(dir.path(), &config, &monitors, &mut slots);
+            slots[0].photo.is_some()
+        };
+        let still = still_file(dir.path(), "edid:1", Path::new("/a.mp4"));
+        std::fs::create_dir_all(still.parent().unwrap()).unwrap();
+        std::fs::write(still, "x").unwrap();
+        assert!(set("/a.mp4"));
+        assert!(!set("/b.mp4"));
+    }
 
     #[test]
     fn file_uri_escapes() {

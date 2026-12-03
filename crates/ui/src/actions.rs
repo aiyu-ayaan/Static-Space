@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use static_space_core::compose::{Slot, readable, recognised, slots, video};
-use static_space_core::config::{Assignment, Config, Fit, Kind};
+use static_space_core::config::{Assignment, Config, Fit, Kind, Performance};
+use static_space_core::ipc;
 use static_space_core::monitor::Monitor;
 use static_space_platform::Desktop;
 
@@ -191,6 +192,32 @@ pub fn clear(desktop: &dyn Desktop, config_path: &Path, connector: &str) -> Resu
     show(desktop, &config, &monitors, removed.kind == Kind::Photo)
 }
 
+/// Saves performance/power rules and notifies a running video daemon to reload.
+pub fn set_performance(
+    desktop: &dyn Desktop,
+    config_path: &Path,
+    performance: Performance,
+) -> Result<(), String> {
+    let mut config = load(config_path)?;
+    config.performance = performance;
+    save(&config, config_path)?;
+    let wanted = desktop
+        .monitors()
+        .ok()
+        .is_some_and(|monitors| video(&config, &monitors).is_some());
+    desktop.sync_video(wanted).map_err(text)
+}
+
+/// Sends a manual pause or resume command to a running video daemon.
+pub fn set_manual_pause(desktop: &dyn Desktop, paused: bool) -> Result<bool, String> {
+    let cmd = if paused {
+        ipc::PAUSE_ALL
+    } else {
+        ipc::RESUME_ALL
+    };
+    desktop.send_video_command(cmd).map_err(text)
+}
+
 /// Puts the config on screen. With no photo anywhere the system wallpaper is
 /// left alone, unless a photo was just removed.
 pub fn show(
@@ -202,9 +229,12 @@ pub fn show(
     desktop
         .sync_video(video(config, monitors).is_some())
         .map_err(text)?;
-    let slots = slots(config, monitors);
+    let mut slots = slots(config, monitors);
     if !removed_photo && slots.iter().all(|s| s.photo.is_none()) {
         return Ok(());
+    }
+    if let Ok(cache) = static_space_platform::cache_dir() {
+        static_space_platform::fill_stills(&cache, config, monitors, &mut slots);
     }
     paint(desktop, &slots)
 }
@@ -438,5 +468,23 @@ mod tests {
             ["New/c.webp", "New/d.MKV", "a.JPG", "b.png", "clip.mp4"].map(|n| dir.path().join(n))
         );
         assert!(media_in(&[dir.path().join("gone")]).is_err());
+    }
+
+    #[test]
+    fn set_performance_saves_and_notifies_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let fake = Fake::default();
+        let perf = Performance {
+            pause_when_covered: false,
+            pause_on_lock: true,
+            pause_on_battery: false,
+            idle_pause_minutes: 15,
+            teardown_grace_secs: 60,
+            decode: static_space_core::config::DecodeMode::Discrete,
+        };
+        set_performance(&fake, &config, perf.clone()).unwrap();
+        assert_eq!(load(&config).unwrap().performance, perf);
+        assert_eq!(*fake.video.borrow(), [false]);
     }
 }

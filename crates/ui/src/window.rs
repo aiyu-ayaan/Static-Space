@@ -11,14 +11,15 @@ use image::RgbImage;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel, Weak};
 use static_space_core::compose::{
     PREVIEW_SIDE, THUMB_SIDE, Thumb, cache_key, import_thumbnail, load_cached_thumbnail, thumbnail,
+    video,
 };
-use static_space_core::config::{Assignment, Config, Fit, Kind};
+use static_space_core::config::{Assignment, Config, DecodeMode, Fit, Kind, Performance};
 use static_space_core::layout::placement;
 use static_space_platform::Desktop;
 
 use crate::actions::{
-    add_to_library, clear, connected, load, media_in, picked, set, set_all, set_span, text,
-    video_readable,
+    add_to_library, clear, connected, load, media_in, picked, set, set_all, set_manual_pause,
+    set_performance, set_span, text, video_readable,
 };
 use crate::view::{Screen, aspect, initial, screens};
 
@@ -27,6 +28,8 @@ slint::include_modules!();
 type Shared<T> = Rc<RefCell<T>>;
 
 const FITS: [Fit; 4] = [Fit::Fill, Fit::Fit, Fit::Stretch, Fit::Center];
+const IDLE_MINUTES: [u32; 4] = [0, 1, 5, 15];
+const TEARDOWN_SECS: [u32; 4] = [0, 15, 30, 60];
 
 enum Job {
     Refresh,
@@ -35,6 +38,8 @@ enum Job {
     Span(PathBuf, Fit),
     Remove(String),
     Add(Result<Vec<PathBuf>, String>),
+    SetPerformance(Performance),
+    ManualPause(bool),
     Quit,
 }
 
@@ -49,6 +54,8 @@ struct LibraryEntry {
 struct Snapshot {
     screens: Vec<(Screen, Option<Thumb>)>,
     library: Vec<LibraryEntry>,
+    performance: Performance,
+    has_video: bool,
     aspect: f32,
     initial: usize,
     error: String,
@@ -153,6 +160,24 @@ pub fn open() -> Result<(), String> {
         move || pick(false)
     });
     app.on_add_folder(move || pick(true));
+    app.on_update_performance({
+        let (send, weak) = (send.clone(), app.as_weak());
+        move |data| {
+            if let Some(app) = weak.upgrade() {
+                app.set_perf(data.clone());
+            }
+            send(Job::SetPerformance(performance_from_ui(&data)));
+        }
+    });
+    app.on_toggle_pause_all({
+        let (send, weak) = (send.clone(), app.as_weak());
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let next = !app.get_manual_paused();
+            app.set_manual_paused(next);
+            send(Job::ManualPause(next));
+        }
+    });
 
     // Snapshots arrive on the event loop thread, where the Rc state lives.
     let (results, outbox) = channel::<Snapshot>();
@@ -215,6 +240,8 @@ fn work(
             (Ok(d), Job::Span(file, fit)) => set_span(d.as_ref(), config_path, &file, fit),
             (Ok(d), Job::Remove(connector)) => clear(d.as_ref(), config_path, &connector),
             (Ok(_), Job::Add(files)) => files.and_then(|f| add_to_library(config_path, &f)),
+            (Ok(d), Job::SetPerformance(perf)) => set_performance(d.as_ref(), config_path, perf),
+            (Ok(d), Job::ManualPause(paused)) => set_manual_pause(d.as_ref(), paused).map(drop),
         };
         let desktop = desktop.as_ref().ok().map(|d| d.as_ref());
         let mut snapshot = read(desktop, config_path, cache);
@@ -246,6 +273,8 @@ fn read(desktop: Option<&dyn Desktop>, config_path: &Path, cache: &Path) -> Snap
         None => Vec::new(),
     };
     let system = desktop.and_then(Desktop::current_wallpaper);
+    let has_video = video(&config, &monitors).is_some();
+    let performance = config.performance.clone();
     Snapshot {
         screens: screens(&config, &monitors, system.as_ref())
             .into_iter()
@@ -289,6 +318,8 @@ fn read(desktop: Option<&dyn Desktop>, config_path: &Path, cache: &Path) -> Snap
                 }
             })
             .collect(),
+        performance,
+        has_video,
         aspect: aspect(&monitors),
         initial: initial(&monitors),
         error,
@@ -381,8 +412,46 @@ fn show(app: &App, snapshot: Snapshot) {
     app.set_aspect(snapshot.aspect);
     app.set_screens(refresh(app.get_screens(), screens));
     app.set_library(refresh(app.get_library(), library));
+    app.set_perf(performance_to_ui(&snapshot.performance));
+    app.set_has_video(snapshot.has_video);
+    if !snapshot.has_video {
+        app.set_manual_paused(false);
+    }
     app.set_error(snapshot.error.into());
     app.set_loaded(true);
+}
+
+fn nearest_index(values: &[u32], value: u32) -> i32 {
+    values
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, v)| v.abs_diff(value))
+        .map_or(0, |(idx, _)| idx as i32)
+}
+
+fn performance_to_ui(perf: &Performance) -> PerformanceData {
+    PerformanceData {
+        pause_when_covered: perf.pause_when_covered,
+        pause_on_lock: perf.pause_on_lock,
+        pause_on_battery: perf.pause_on_battery,
+        idle_choice: nearest_index(&IDLE_MINUTES, perf.idle_pause_minutes),
+        teardown_choice: nearest_index(&TEARDOWN_SECS, perf.teardown_grace_secs),
+        decode_choice: DecodeMode::ALL
+            .iter()
+            .position(|d| *d == perf.decode)
+            .unwrap_or(0) as i32,
+    }
+}
+
+fn performance_from_ui(data: &PerformanceData) -> Performance {
+    Performance {
+        pause_when_covered: data.pause_when_covered,
+        pause_on_lock: data.pause_on_lock,
+        pause_on_battery: data.pause_on_battery,
+        idle_pause_minutes: IDLE_MINUTES[data.idle_choice as usize % IDLE_MINUTES.len()],
+        teardown_grace_secs: TEARDOWN_SECS[data.teardown_choice as usize % TEARDOWN_SECS.len()],
+        decode: DecodeMode::ALL[data.decode_choice as usize % DecodeMode::ALL.len()],
+    }
 }
 
 /// Updates rows in place while their number holds. A new model would rebuild
@@ -556,5 +625,22 @@ mod tests {
             .map(|e| e.unwrap().path())
             .collect();
         assert!(leftovers.is_empty(), "leftovers: {leftovers:?}");
+    }
+
+    #[test]
+    fn performance_ui_conversion_round_trips() {
+        let perf = Performance {
+            pause_when_covered: false,
+            pause_on_lock: true,
+            pause_on_battery: false,
+            idle_pause_minutes: 15,
+            teardown_grace_secs: 60,
+            decode: DecodeMode::Integrated,
+        };
+        let ui = performance_to_ui(&perf);
+        assert_eq!(ui.idle_choice, 3);
+        assert_eq!(ui.teardown_choice, 3);
+        assert_eq!(ui.decode_choice, 1);
+        assert_eq!(performance_from_ui(&ui), perf);
     }
 }

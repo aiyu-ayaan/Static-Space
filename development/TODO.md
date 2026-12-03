@@ -26,6 +26,8 @@ Tick a box only when the change is made and its check has passed.
 - [ ] Spike: mpv draws into an X11 desktop window (draws; on-screen behaviour not yet confirmed)
 - [x] Spike: NVDEC, VA-API copy and software compared (RAM, VRAM, CPU)
 - [x] Daemon, player and `static-space set <connector> <video>`; memory recorded
+- [x] Heavy videos use the NVIDIA GPU in `auto`; window stays see-through until the first frame; player no longer crashes on quit
+- [ ] Cursor stays visible over the video (`cursor-autohide=no` set; needs a check on the real desktop)
 - [ ] Developer has watched it on the real desktop (checks in [spikes](docs/spikes.md))
 - [ ] Done: video loops behind windows, clicks pass through, not in alt-tab, survives Super+D
 
@@ -35,7 +37,8 @@ Tick a box only when the change is made and its check has passed.
 
 ## M4 Power rules and teardown - [#6](https://github.com/aiyu-ayaan/Static-Space/issues/6)
 
-- [ ] Done: per-monitor pause when covered; player gone after 30 s with still frame; lock, battery and idle pause
+- [x] Pure pause/teardown policy in `core`, Linux blocking watchers (EWMH coverage, ScreenSaver lock, UPower battery, X11 `IDLETIME` idle), and daemon/player pause, teardown with still frame, and resume position
+- [ ] Verified on real desktop: per-monitor pause when covered; player gone after 30 s with still frame; lock, battery and idle pause
 
 ## M5 Settings UI - [#7](https://github.com/aiyu-ayaan/Static-Space/issues/7)
 
@@ -45,11 +48,10 @@ Photos first ([plan](docs/2026-12-03-m5-photos-ui-plan.md), [redesign](docs/2026
 - [x] Apply to one monitor, all monitors, or span; system wallpaper shown on unset monitors
 - [x] Add whole folders (subfolders included); sharper monitor previews
 - [x] Video wallpapers in UI: library import (files and folders) with cached frame thumbnails, monitor previews/badges, fit/remove, span guard, and daemon teardown on photo switch (checked on a virtual display)
+- [x] Performance page enabled in sidebar: pause rules (covered, lock, battery, idle), teardown grace period, decode mode, and Pause/Resume all
 - [ ] A window left open does not notice changes made elsewhere
 - [ ] Debian package with every dependency, checked in a clean container
 - [ ] Developer has used the window on the real desktop
-
-- [ ] Done: power rules page and remaining video controls (after M2 to M4)
 
 ## M6 Windows - [#8](https://github.com/aiyu-ayaan/Static-Space/issues/8)
 

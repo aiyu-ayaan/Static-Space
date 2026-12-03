@@ -27,7 +27,7 @@ static-space apply
 ```
 
 The binary is `release/static-space` in the Cargo target directory. `set` also
-adds a login entry that runs `static-space apply` from the binary's current
+adds a login entry that runs `static-space login` from the binary's current
 location, so run `set` again after moving it.
 
 After plugging, unplugging or rotating a monitor, run `static-space apply`.

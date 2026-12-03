@@ -17,11 +17,13 @@ written in Rust. The first priority is low RAM and VRAM. Licence: GPL-3.0-only.
 
 M1 photo wallpaper works on GNOME X11. The settings window (part of M5) supports
 photos and videos: library import (files and folders, cached video frame
-thumbnails), monitor map with video previews/badges, fit and remove, and apply
+thumbnails), monitor map with video previews/badges, fit and remove, apply
 to one monitor, all monitors, or span (photos only; videos guarded against
-span). M2 video on one monitor is built (CLI and settings UI); its real-desktop
-on-screen check is open. Open: Debian package, logout/login check, real-desktop
-checks for M2/M5, M3, M4, and the power rules page.
+span), and an enabled Performance page (pause rules, teardown grace period,
+decode mode, and Pause/Resume all). M2 video and M4 power rules (coverage,
+lock, battery, idle pause, player teardown with still frame, resume position)
+are built; their real-desktop on-screen checks are open. Open: Debian package,
+logout/login check, real-desktop checks for M2/M4/M5, and M3 hotplug.
 The default branch is `master`.
 
 ## Architecture

@@ -63,16 +63,40 @@ pub fn slots(config: &Config, monitors: &[Monitor]) -> Vec<Slot> {
         .collect()
 }
 
+/// A connected monitor assigned a video wallpaper.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoSlot {
+    pub monitor_id: String,
+    pub rect: Rect,
+    pub path: PathBuf,
+    pub fit: Fit,
+}
+
+/// All connected monitors with a video. A photo that spans hides them.
+pub fn videos(config: &Config, monitors: &[Monitor]) -> Vec<VideoSlot> {
+    if config.span.as_ref().is_some_and(|a| a.kind == Kind::Photo) {
+        return Vec::new();
+    }
+    monitors
+        .iter()
+        .filter_map(|m| {
+            let a = config.monitor.get(&m.id)?;
+            (a.kind == Kind::Video).then(|| VideoSlot {
+                monitor_id: m.id.clone(),
+                rect: m.rect,
+                path: a.path.clone(),
+                fit: a.fit,
+            })
+        })
+        .collect()
+}
+
 /// The first connected monitor with a video. A photo that spans hides it.
 pub fn video(config: &Config, monitors: &[Monitor]) -> Option<(Rect, PathBuf, Fit)> {
-    if config.span.as_ref().is_some_and(|a| a.kind == Kind::Photo) {
-        return None;
-    }
-    // shortcut: one video only; return all of them for multi-monitor video.
-    monitors.iter().find_map(|m| {
-        let a = config.monitor.get(&m.id)?;
-        (a.kind == Kind::Video).then(|| (m.rect, a.path.clone(), a.fit))
-    })
+    videos(config, monitors)
+        .into_iter()
+        .next()
+        .map(|v| (v.rect, v.path, v.fit))
 }
 
 /// Unreadable photos leave their monitor black and are listed in the result.

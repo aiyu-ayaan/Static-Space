@@ -3,9 +3,10 @@
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use static_space_core::compose::{slots, video};
-use static_space_core::config::Fit;
+use static_space_core::config::{Config, Fit};
 use static_space_platform::Desktop;
 
 mod actions;
@@ -59,8 +60,11 @@ fn run(
             put(desktop, config_path, target, file, parse_fit(fit)?)
         }
         ["clear", connector] => clear(desktop, config_path, connector),
-        ["apply"] => {
+        ["apply" | "login"] => {
             let config = load(config_path)?;
+            if args[0] == "login" {
+                wait_for_files(&config, Duration::from_secs(30));
+            }
             let monitors = connected(desktop)?;
             // Never blacken a desktop that has nothing configured for it, e.g. at login.
             if slots(&config, &monitors).iter().all(|s| s.photo.is_none())
@@ -72,6 +76,18 @@ fn run(
             show(desktop, &config, &monitors, false)
         }
         _ => Err(USAGE.into()),
+    }
+}
+
+/// At login a drive may not be mounted yet. Gives its files some time to appear.
+fn wait_for_files(config: &Config, limit: Duration) {
+    let started = Instant::now();
+    let missing = || {
+        let mut used = config.span.iter().chain(config.monitor.values());
+        used.any(|a| !a.path.exists())
+    };
+    while missing() && started.elapsed() < limit {
+        std::thread::sleep(Duration::from_secs(1));
     }
 }
 

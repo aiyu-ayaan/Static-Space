@@ -15,7 +15,8 @@ written in Rust. The first priority is low RAM and VRAM. Licence: GPL-3.0-only.
 
 ## State
 
-Design approved. No code yet.
+M1 photo wallpaper works on GNOME X11 from the command line. Open: CI run (nothing
+pushed yet) and the logout/login check.
 
 ## Architecture
 

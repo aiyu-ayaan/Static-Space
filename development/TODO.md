@@ -14,10 +14,11 @@ Tick a box only when the change is made and its check has passed.
 ## M1 Photo per monitor ([plan](docs/2026-12-03-m0-m1-plan.md)) - [#3](https://github.com/aiyu-ayaan/Static-Space/issues/3)
 
 - [x] Spike: `spanned` image on the three-monitor layout
-- [ ] Config and monitor identity
-- [ ] Geometry and composition
-- [ ] Linux desktop and `static-space` commands
-- [ ] Verified: three photos, portrait crop, light and dark, survives logout, no process left
+- [x] Config and monitor identity
+- [x] Geometry and composition
+- [x] Linux desktop and `static-space` commands
+- [x] Verified: three photos, portrait crop, light and dark, no process left
+- [ ] Verified: survives logout and login
 
 ## M2 X11 video, one monitor - [#4](https://github.com/aiyu-ayaan/Static-Space/issues/4)
 

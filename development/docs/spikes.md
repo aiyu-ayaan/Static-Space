@@ -15,3 +15,17 @@ Result: the image maps one to one onto the monitor bounding box. Task 4 of the
 M0/M1 plan needs no change. The previous background settings were restored.
 
 Not covered: other layouts, fractional scaling, negative X coordinates.
+
+## M1 check with real commands
+
+Date: 2026-12-03. Three generated test photos set with `static-space set`.
+
+Confirmed by the developer on screen: each monitor showed its own photo, the
+portrait monitor showed a centre crop with correct proportions, and the photos
+stayed in both light and dark mode. No process was left running.
+
+Not checked: logout and login, EXIF rotation with a real phone photo (unit test
+only), hotplug.
+
+To check logout: run `static-space set <connector> <photo>` for each monitor,
+log out and in, then confirm the photos and that `pgrep static-space` is empty.

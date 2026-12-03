@@ -12,12 +12,12 @@ mod actions;
 mod view;
 mod window;
 
-use actions::{clear, connected, load, paint, set, text};
+use actions::{clear, connected, load, paint, set, set_all, set_span, text};
 
 const USAGE: &str = "usage:
   static-space                 open the window
   static-space monitors
-  static-space set <connector> <file> [--fit fill|fit|stretch|center]
+  static-space set <connector>|all|span <file> [--fit fill|fit|stretch|center]
   static-space clear <connector>
   static-space apply";
 
@@ -54,20 +54,10 @@ fn run(
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
         ["monitors"] => monitors(desktop, config_path, out),
-        ["set", connector, file] => set(
-            desktop,
-            config_path,
-            connector,
-            Path::new(file),
-            Fit::default(),
-        ),
-        ["set", connector, file, "--fit", fit] => set(
-            desktop,
-            config_path,
-            connector,
-            Path::new(file),
-            parse_fit(fit)?,
-        ),
+        ["set", target, file] => put(desktop, config_path, target, file, Fit::default()),
+        ["set", target, file, "--fit", fit] => {
+            put(desktop, config_path, target, file, parse_fit(fit)?)
+        }
         ["clear", connector] => clear(desktop, config_path, connector),
         ["apply"] => {
             let config = load(config_path)?;
@@ -83,14 +73,30 @@ fn run(
     }
 }
 
+fn put(
+    desktop: &dyn Desktop,
+    config_path: &Path,
+    target: &str,
+    file: &str,
+    fit: Fit,
+) -> Result<(), String> {
+    let file = Path::new(file);
+    match target {
+        "all" => set_all(desktop, config_path, file, fit),
+        "span" => set_span(desktop, config_path, file, fit),
+        connector => set(desktop, config_path, connector, file, fit),
+    }
+}
+
 fn monitors(desktop: &dyn Desktop, config_path: &Path, out: &mut dyn Write) -> Result<(), String> {
     let config = load(config_path)?;
     for m in connected(desktop)? {
         let r = m.rect;
         let primary = if m.primary { "  primary" } else { "" };
         let photo = config
-            .monitor
-            .get(&m.id)
+            .span
+            .as_ref()
+            .or_else(|| config.monitor.get(&m.id))
             .map(|a| format!("  {}", a.path.display()))
             .unwrap_or_default();
         writeln!(
@@ -127,25 +133,29 @@ pub mod tests {
 
     /// Stands in for the real desktop so tests never change the wallpaper.
     #[derive(Default)]
-    struct Fake {
-        applied: RefCell<Vec<Vec<Slot>>>,
+    pub struct Fake {
+        pub applied: RefCell<Vec<Vec<Slot>>>,
         login: Cell<bool>,
         fail: Option<PathBuf>,
     }
 
     impl Desktop for Fake {
         fn monitors(&self) -> Result<Vec<Monitor>, PlatformError> {
-            Ok(vec![Monitor {
-                id: "edid:1".into(),
-                connector: "DP-0".into(),
+            let monitor = |id: &str, connector: &str, x: i32| Monitor {
+                id: id.into(),
+                connector: connector.into(),
                 rect: Rect {
-                    x: 0,
+                    x,
                     y: 0,
                     w: 8,
                     h: 8,
                 },
-                primary: true,
-            }])
+                primary: x == 0,
+            };
+            Ok(vec![
+                monitor("edid:1", "DP-0", 0),
+                monitor("edid:2", "HDMI-0", 8),
+            ])
         }
         fn set_photos(&self, slots: &[Slot]) -> Result<Vec<Failure>, PlatformError> {
             self.applied.borrow_mut().push(slots.to_vec());
@@ -210,6 +220,22 @@ pub mod tests {
         call(&fake, &config, &["clear", "DP-0"]).unwrap();
         assert!(Config::load(&config).unwrap().monitor.is_empty());
         assert_eq!(fake.applied.borrow()[1][0].photo, None);
+    }
+
+    #[test]
+    fn set_all_and_span_are_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let file = photo(dir.path());
+        call(&Fake::default(), &config, &["set", "all", &file]).unwrap();
+        assert_eq!(Config::load(&config).unwrap().monitor.len(), 2);
+        call(
+            &Fake::default(),
+            &config,
+            &["set", "span", &file, "--fit", "fit"],
+        )
+        .unwrap();
+        assert_eq!(Config::load(&config).unwrap().span.unwrap().fit, Fit::Fit);
     }
 
     #[test]

@@ -14,7 +14,9 @@ use static_space_core::config::{Config, Fit};
 use static_space_core::layout::placement;
 use static_space_platform::Desktop;
 
-use crate::actions::{add_to_library, clear, connected, load, picked, set, text};
+use crate::actions::{
+    add_to_library, clear, connected, load, picked, set, set_all, set_span, text,
+};
 use crate::view::{Screen, aspect, initial, screens};
 
 slint::include_modules!();
@@ -26,6 +28,8 @@ const FITS: [Fit; 4] = [Fit::Fill, Fit::Fit, Fit::Stretch, Fit::Center];
 enum Job {
     Refresh,
     Set(String, PathBuf, Fit),
+    SetAll(PathBuf, Fit),
+    Span(PathBuf, Fit),
     Remove(String),
     Add(Result<Vec<PathBuf>, String>),
     Quit,
@@ -72,7 +76,11 @@ pub fn open() -> Result<(), String> {
             let file = library.borrow().get(index as usize).cloned();
             if let (Some(screen), Some(file)) = (screen, file) {
                 let fit = FITS[screen.fit as usize % FITS.len()];
-                send(Job::Set(screen.connector.into(), file, fit));
+                send(match app.get_target() {
+                    1 => Job::SetAll(file, fit),
+                    2 => Job::Span(file, fit),
+                    _ => Job::Set(screen.connector.into(), file, fit),
+                });
             }
         }
     });
@@ -86,7 +94,11 @@ pub fn open() -> Result<(), String> {
             if let (Some(screen), Some((file, old))) = (screen, photo) {
                 let fit = FITS[fit as usize % FITS.len()];
                 if fit != old {
-                    send(Job::Set(screen.connector.into(), file, fit));
+                    send(if screen.spanned {
+                        Job::Span(file, fit)
+                    } else {
+                        Job::Set(screen.connector.into(), file, fit)
+                    });
                 }
             }
         }
@@ -162,6 +174,8 @@ fn work(
             (Ok(d), Job::Set(connector, file, fit)) => {
                 set(d.as_ref(), config_path, &connector, &file, fit)
             }
+            (Ok(d), Job::SetAll(file, fit)) => set_all(d.as_ref(), config_path, &file, fit),
+            (Ok(d), Job::Span(file, fit)) => set_span(d.as_ref(), config_path, &file, fit),
             (Ok(d), Job::Remove(connector)) => clear(d.as_ref(), config_path, &connector),
             (Ok(_), Job::Add(files)) => files.and_then(|f| add_to_library(config_path, &f)),
         };
@@ -220,6 +234,9 @@ fn read(desktop: Option<&dyn Desktop>, config_path: &Path, cache: &Path) -> Snap
 fn show(app: &App, snapshot: Snapshot) {
     if !app.get_loaded() {
         app.set_selected(snapshot.initial as i32);
+        if snapshot.screens.iter().any(|(s, _)| s.spanned) {
+            app.set_target(2);
+        }
     }
     let screens: Vec<ScreenData> = snapshot
         .screens
@@ -280,6 +297,7 @@ fn screen_data(s: Screen, thumb: Option<Thumb>) -> ScreenData {
             .into(),
         fit: FITS.iter().position(|f| *f == fit).unwrap_or(0) as i32,
         has_photo: s.photo.is_some(),
+        spanned: s.spanned,
         ..ScreenData::default()
     };
     if let (Some(thumb), Some(backdrop)) = (thumb, s.backdrop) {

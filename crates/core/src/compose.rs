@@ -37,6 +37,16 @@ pub enum ComposeError {
 
 /// One slot per connected monitor. Entries for other monitors are ignored.
 pub fn slots(config: &Config, monitors: &[Monitor]) -> Vec<Slot> {
+    if let Some(span) = config.span.as_ref().filter(|a| a.kind == Kind::Photo) {
+        let rects: Vec<Rect> = monitors.iter().map(|m| m.rect).collect();
+        return bounding_box(&rects)
+            .map(|rect| Slot {
+                rect,
+                photo: Some((span.path.clone(), span.fit)),
+            })
+            .into_iter()
+            .collect();
+    }
     monitors
         .iter()
         .map(|monitor| Slot {
@@ -175,6 +185,8 @@ fn draw(canvas: &mut RgbImage, photo: &RgbImage, at: (i64, i64), dst: (u32, u32)
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use image::{ImageEncoder, Rgb, codecs::jpeg::JpegEncoder};
 
     use super::*;
@@ -353,5 +365,30 @@ mod tests {
         let cache = dir.path().join("cache");
         assert!(thumbnail(&corrupt, &cache).is_err());
         assert!(thumbnail(&dir.path().join("gone.png"), &cache).is_err());
+    }
+
+    #[test]
+    fn a_spanned_photo_gets_one_slot_over_the_whole_layout() {
+        let mut config = Config {
+            span: Some(Assignment {
+                kind: Kind::Photo,
+                path: "wide".into(),
+                fit: Fit::Center,
+            }),
+            ..Config::default()
+        };
+        let monitors = [(0, 10), (10, 30)].map(|(x, w)| Monitor {
+            id: "m".into(),
+            connector: "m".into(),
+            rect: Rect { x, y: 0, w, h: 5 },
+            primary: false,
+        });
+        assert_eq!(
+            slots(&config, &monitors),
+            [slot(0, 0, 40, 5, Some((Path::new("wide"), Fit::Center)))]
+        );
+        assert!(slots(&config, &[]).is_empty());
+        config.span = None;
+        assert_eq!(slots(&config, &monitors).len(), 2);
     }
 }

@@ -11,6 +11,7 @@ export struct ScreenData {
     path: string,
     fit: int,
     has-photo: bool,
+    spanned: bool,
     has-preview: bool,
     preview: image,
     // photo placement as fractions of the monitor
@@ -177,6 +178,44 @@ component NavEntry inherits Rectangle {
     }
 }
 
+// One choice of a few, shown side by side.
+component Segmented inherits Rectangle {
+    in property <[string]> names;
+    in property <string> what;
+    in property <int> chosen;
+    in property <bool> enabled: true;
+    callback picked(int);
+
+    height: 38px;
+    border-radius: 10px;
+    background: Theme.surface;
+    opacity: root.enabled ? 1 : 45%;
+
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 4px;
+        for name[index] in root.names: Pressable {
+            property <bool> on: root.chosen == index;
+            enabled: root.enabled;
+            radius: 7px;
+            label: root.what + ": " + name + (self.on ? ", chosen" : "");
+            background: self.on ? Theme.accent : self.hovered ? Theme.border : transparent;
+            outline: transparent;
+            activated => { root.picked(index); }
+            Label {
+                width: 100%;
+                height: 100%;
+                text: name;
+                color: parent.on ? white : Theme.muted;
+                font-weight: parent.on ? 700 : 400;
+                font-size: 12px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
 export component App inherits Window {
     in property <[ScreenData]> screens;
     in property <[Item]> library;
@@ -185,6 +224,8 @@ export component App inherits Window {
     in property <bool> busy;
     in property <bool> picking;
     in-out property <int> selected;
+    // Where a clicked photo goes: this monitor, all monitors, or spanned.
+    in-out property <int> target;
     // True once the first snapshot has arrived.
     in property <bool> loaded;
 
@@ -330,35 +371,12 @@ export component App inherits Window {
                             if root.current.has-photo: Muted { text: root.current.status; }
                             Rectangle { height: 8px; }
                             Muted { text: "Fit"; }
-                            Rectangle {
-                                height: 38px;
-                                border-radius: 10px;
-                                background: Theme.surface;
-                                opacity: root.current.has-photo ? 1 : 45%;
-
-                                HorizontalLayout {
-                                    padding: 4px;
-                                    spacing: 4px;
-                                    for name[index] in ["Fill", "Fit", "Stretch", "Center"]: Pressable {
-                                        property <bool> chosen: root.current.fit == index;
-                                        enabled: root.current.has-photo;
-                                        radius: 7px;
-                                        label: "Fit: " + name + (self.chosen ? ", chosen" : "");
-                                        background: self.chosen ? Theme.accent : self.hovered ? Theme.border : transparent;
-                                        outline: transparent;
-                                        activated => { root.set-fit(index); }
-                                        Label {
-                                            width: 100%;
-                                            height: 100%;
-                                            text: name;
-                                            color: parent.chosen ? white : Theme.muted;
-                                            font-weight: parent.chosen ? 700 : 400;
-                                            font-size: 12px;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
+                            Segmented {
+                                what: "Fit";
+                                names: ["Fill", "Fit", "Stretch", "Center"];
+                                chosen: root.current.fit;
+                                enabled: root.current.has-photo;
+                                picked(index) => { root.set-fit(index); }
                             }
                             Rectangle { height: 4px; }
                             PushButton {
@@ -391,6 +409,18 @@ export component App inherits Window {
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
+                    Muted {
+                        text: "Apply to";
+                        vertical-alignment: center;
+                    }
+                    Segmented {
+                        y: (parent.height - self.height) / 2;
+                        width: 300px;
+                        what: "Apply to";
+                        names: ["This monitor", "All monitors", "Span"];
+                        chosen: root.target;
+                        picked(index) => { root.target = index; }
+                    }
                     PushButton {
                         text: "+ Add files";
                         primary: true;
@@ -406,7 +436,7 @@ export component App inherits Window {
                     border-color: Theme.border;
                     Muted {
                         width: parent.width - 40px;
-                        text: "No photos yet. Add files, then pick one for the selected monitor.";
+                        text: "No photos yet. Add files, then pick one to use it.";
                         wrap: word-wrap;
                         horizontal-alignment: center;
                         vertical-alignment: center;

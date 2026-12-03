@@ -50,6 +50,7 @@ fn path_from(bytes: &[u8]) -> PathBuf {
     String::from_utf8_lossy(bytes).into_owned().into()
 }
 
+/// A photo on one monitor.
 pub fn set(
     desktop: &dyn Desktop,
     config_path: &Path,
@@ -57,13 +58,73 @@ pub fn set(
     file: &Path,
     fit: Fit,
 ) -> Result<(), String> {
+    change(
+        desktop,
+        config_path,
+        file,
+        fit,
+        |config, monitors, photo| {
+            let id = find(monitors, connector)?.id.clone();
+            // Leaving a span: monitors with nothing of their own keep that picture.
+            if let Some(span) = config.span.take() {
+                for m in monitors {
+                    config.monitor.entry(m.id.clone()).or_insert(span.clone());
+                }
+            }
+            config.monitor.insert(id, photo);
+            Ok(())
+        },
+    )
+}
+
+/// The same photo on every connected monitor.
+pub fn set_all(
+    desktop: &dyn Desktop,
+    config_path: &Path,
+    file: &Path,
+    fit: Fit,
+) -> Result<(), String> {
+    change(
+        desktop,
+        config_path,
+        file,
+        fit,
+        |config, monitors, photo| {
+            config.span = None;
+            for m in monitors {
+                config.monitor.insert(m.id.clone(), photo.clone());
+            }
+            Ok(())
+        },
+    )
+}
+
+/// One photo stretched across all monitors.
+pub fn set_span(
+    desktop: &dyn Desktop,
+    config_path: &Path,
+    file: &Path,
+    fit: Fit,
+) -> Result<(), String> {
+    change(desktop, config_path, file, fit, |config, _, photo| {
+        config.span = Some(photo);
+        Ok(())
+    })
+}
+
+fn change(
+    desktop: &dyn Desktop,
+    config_path: &Path,
+    file: &Path,
+    fit: Fit,
+    edit: impl FnOnce(&mut Config, &[Monitor], Assignment) -> Result<(), String>,
+) -> Result<(), String> {
     let mut config = load(config_path)?;
     let monitors = connected(desktop)?;
-    let id = find(&monitors, connector)?.id.clone();
     let path = std::path::absolute(file).map_err(text)?;
     readable(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let kind = Kind::Photo;
-    config.monitor.insert(id, Assignment { kind, path, fit });
+    edit(&mut config, &monitors, Assignment { kind, path, fit })?;
     save(&config, config_path)?;
     desktop.run_at_login().map_err(text)?;
     paint(desktop, &slots(&config, &monitors))
@@ -73,7 +134,8 @@ pub fn clear(desktop: &dyn Desktop, config_path: &Path, connector: &str) -> Resu
     let mut config = load(config_path)?;
     let monitors = connected(desktop)?;
     let id = &find(&monitors, connector)?.id;
-    if config.monitor.remove(id).is_none() {
+    // While spanned there is one photo to remove; the others come back.
+    if config.span.take().is_none() && config.monitor.remove(id).is_none() {
         return Err(format!("nothing is set on {connector}"));
     }
     save(&config, config_path)?;
@@ -120,6 +182,7 @@ pub fn text(error: impl std::fmt::Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::Fake;
 
     fn photo(dir: &Path) -> PathBuf {
         let path = dir.join("p.bmp");
@@ -162,5 +225,56 @@ mod tests {
         );
         add_to_library(&config, &[]).unwrap();
         assert!(!config.exists());
+    }
+
+    #[test]
+    fn a_photo_can_go_on_every_monitor_or_span_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let file = photo(dir.path());
+        let other = dir.path().join("q.bmp");
+        std::fs::write(&other, crate::tests::bmp_bytes()).unwrap();
+        let fake = Fake::default();
+
+        set_all(&fake, &config, &file, Fit::Fit).unwrap();
+        let saved = load(&config).unwrap();
+        assert_eq!(saved.monitor.len(), 2);
+        assert!(
+            saved
+                .monitor
+                .values()
+                .all(|a| a.path == file && a.fit == Fit::Fit)
+        );
+
+        set_span(&fake, &config, &other, Fit::Fill).unwrap();
+        assert_eq!(load(&config).unwrap().span.unwrap().path, other);
+        assert_eq!(fake.applied.borrow().last().unwrap().len(), 1);
+
+        // Setting one monitor ends the span; the others keep what they had.
+        set(&fake, &config, "DP-0", &file, Fit::Center).unwrap();
+        let saved = load(&config).unwrap();
+        assert_eq!(saved.span, None);
+        assert_eq!(saved.monitor["edid:2"].fit, Fit::Fit);
+
+        set_span(&fake, &config, &other, Fit::Fill).unwrap();
+        clear(&fake, &config, "HDMI-0").unwrap();
+        let saved = load(&config).unwrap();
+        assert_eq!(saved.span, None);
+        assert_eq!(
+            saved.monitor.len(),
+            2,
+            "clearing a span keeps per monitor photos"
+        );
+    }
+
+    #[test]
+    fn leaving_a_span_does_not_blacken_monitors_without_a_photo() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let file = photo(dir.path());
+        let fake = Fake::default();
+        set_span(&fake, &config, &file, Fit::Fill).unwrap();
+        set(&fake, &config, "DP-0", &file, Fit::Center).unwrap();
+        assert_eq!(load(&config).unwrap().monitor["edid:2"].fit, Fit::Fill);
     }
 }

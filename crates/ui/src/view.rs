@@ -19,6 +19,7 @@ pub struct Screen {
     pub size: (u32, u32),
     pub photo: Option<(PathBuf, Fit)>,
     pub status: String,
+    pub spanned: bool,
     /// The picture to draw on the monitor.
     pub backdrop: Option<Backdrop>,
 }
@@ -39,14 +40,15 @@ pub fn screens(config: &Config, monitors: &[Monitor], system: Option<&Current>) 
     monitors
         .iter()
         .map(|m| {
-            let (photo, mut status) = match config.monitor.get(&m.id) {
+            let span = config.span.as_ref().filter(|a| a.kind == Kind::Photo);
+            let (photo, mut status) = match span.or_else(|| config.monitor.get(&m.id)) {
                 None => (None, "No wallpaper"),
                 Some(a) if a.kind == Kind::Video => (None, "Video is not supported yet"),
                 Some(a) => {
-                    let status = if a.path.is_file() {
-                        "Photo"
-                    } else {
-                        "File is missing"
+                    let status = match (a.path.is_file(), span) {
+                        (false, _) => "File is missing",
+                        (true, Some(_)) => "Spanned across all monitors",
+                        (true, None) => "Photo",
                     };
                     (Some((a.path.clone(), a.fit)), status)
                 }
@@ -57,24 +59,25 @@ pub fn screens(config: &Config, monitors: &[Monitor], system: Option<&Current>) 
                 w: m.rect.w,
                 h: m.rect.h,
             };
+            let whole_layout = Rect {
+                x: all.x - m.rect.x,
+                y: all.y - m.rect.y,
+                ..all
+            };
             let backdrop = match (&photo, system) {
                 (Some((path, fit)), _) => Some(Backdrop {
                     path: path.clone(),
                     fit: *fit,
-                    area: own_area,
+                    area: if span.is_some() {
+                        whole_layout
+                    } else {
+                        own_area
+                    },
                 }),
                 (None, Some(os)) => Some(Backdrop {
                     path: os.path.clone(),
                     fit: os.fit,
-                    area: if os.spanned {
-                        Rect {
-                            x: all.x - m.rect.x,
-                            y: all.y - m.rect.y,
-                            ..all
-                        }
-                    } else {
-                        own_area
-                    },
+                    area: if os.spanned { whole_layout } else { own_area },
                 }),
                 (None, None) => None,
             };
@@ -82,6 +85,7 @@ pub fn screens(config: &Config, monitors: &[Monitor], system: Option<&Current>) 
                 status = "System wallpaper";
             }
             Screen {
+                spanned: span.is_some(),
                 backdrop,
                 connector: m.connector.clone(),
                 primary: m.primary,
@@ -212,5 +216,31 @@ mod tests {
             screens(&Config::default(), &monitors, None)[0].backdrop,
             None
         );
+    }
+
+    #[test]
+    fn a_spanned_photo_shows_across_every_monitor() {
+        let monitors = [
+            monitor("A", 0, 100, 200, false),
+            monitor("B", 100, 300, 100, true),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.png");
+        std::fs::write(&path, "x").unwrap();
+        let mut config = Config::default();
+        assigned(&mut config, "id-A", Kind::Photo, "/own.png".into());
+        config.span = Some(Assignment {
+            kind: Kind::Photo,
+            path: path.clone(),
+            fit: Fit::Fill,
+        });
+        let got = screens(&config, &monitors, None);
+        for screen in &got {
+            assert_eq!(screen.status, "Spanned across all monitors");
+            assert!(screen.spanned);
+            assert_eq!(screen.photo, Some((path.clone(), Fit::Fill)));
+        }
+        let area = got[1].backdrop.clone().unwrap().area;
+        assert_eq!((area.x, area.w, area.h), (-100, 400, 200));
     }
 }

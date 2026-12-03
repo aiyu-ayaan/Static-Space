@@ -37,6 +37,9 @@ pub struct Config {
     /// Photos the person added in the window. Kept first: TOML wants values before tables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library: Vec<PathBuf>,
+    /// One photo stretched over all monitors. Overrides `monitor` while set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<Assignment>,
     #[serde(default)]
     pub monitor: BTreeMap<String, Assignment>,
 }
@@ -95,6 +98,11 @@ mod tests {
         let path = dir.path().join("sub/config.toml");
         let mut config = Config {
             library: vec!["/p/a b.jpg".into()],
+            span: Some(Assignment {
+                kind: Kind::Photo,
+                path: "/p/wide.jpg".into(),
+                fit: Fit::Fill,
+            }),
             ..Config::default()
         };
         config.monitor.insert(

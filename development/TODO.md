@@ -40,6 +40,7 @@ Tick a box only when the change is made and its check has passed.
 Photos first ([plan](docs/2026-12-03-m5-photos-ui-plan.md), [redesign](docs/2026-12-03-ui-redesign.md)):
 
 - [x] Monitor map, library, fit and remove, by mouse and keyboard (checked on a virtual display)
+- [x] Apply to one monitor, all monitors, or span; system wallpaper shown on unset monitors
 - [ ] Debian package with every dependency, checked in a clean container
 - [ ] Developer has used the window on the real desktop
 

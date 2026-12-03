@@ -43,7 +43,7 @@ pub fn screens(config: &Config, monitors: &[Monitor], system: Option<&Current>) 
             let span = config.span.as_ref().filter(|a| a.kind == Kind::Photo);
             let (photo, mut status) = match span.or_else(|| config.monitor.get(&m.id)) {
                 None => (None, "No wallpaper"),
-                Some(a) if a.kind == Kind::Video => (None, "Video is not supported yet"),
+                Some(a) if a.kind == Kind::Video => (None, "Video"),
                 Some(a) => {
                     let status = match (a.path.is_file(), span) {
                         (false, _) => "File is missing",
@@ -166,15 +166,7 @@ mod tests {
         assigned(&mut config, "id-c", Kind::Video, there.clone());
         let got = screens(&config, &monitors, None);
         let words: Vec<_> = got.iter().map(|s| s.status.as_str()).collect();
-        assert_eq!(
-            words,
-            [
-                "Photo",
-                "File is missing",
-                "Video is not supported yet",
-                "No wallpaper"
-            ]
-        );
+        assert_eq!(words, ["Photo", "File is missing", "Video", "No wallpaper"]);
         assert_eq!(got[0].photo, Some((there, Fit::Fit)));
         assert_eq!(got[2].photo, None);
     }

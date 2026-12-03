@@ -8,7 +8,7 @@ written in Rust. The first priority is low RAM and VRAM. Licence: GPL-3.0-only.
 | What | Where |
 |---|---|
 | Design and decisions | `development/docs/2026-12-03-static-space-design.md` |
-| Current implementation plan | `development/docs/2026-12-03-m5-photos-ui-plan.md`, redesign in `2026-12-03-ui-redesign.md` |
+| Current implementation plan | `development/docs/2026-12-03-m2-video-plan.md` (video); photos UI in `2026-12-03-m5-photos-ui-plan.md`, `2026-12-03-ui-redesign.md` |
 | Task list | `development/TODO.md` |
 | All other documentation | `development/docs/` |
 | Issues | `aiyu-ayaan/Static-Space`, tracked on Aiyu Dev Board (global CLAUDE.md) |
@@ -16,7 +16,9 @@ written in Rust. The first priority is low RAM and VRAM. Licence: GPL-3.0-only.
 ## State
 
 M1 photo wallpaper works on GNOME X11. The photo settings window (part of M5) is
-done, with apply to one monitor, all monitors or span. Open: Debian package, logout/login check, video (M2 to M4).
+done, with apply to one monitor, all monitors or span. M2 video on one monitor is
+built (command line only); its on-screen check is open. Open: Debian package,
+logout/login check, M3 and M4.
 The default branch is `master`.
 
 ## Architecture
@@ -38,6 +40,8 @@ The default branch is `master`.
 ## Build
 
 The repository is on an NTFS volume, so keep build output elsewhere:
+
+Linux builds need `libmpv-dev`.
 
 ```sh
 export CARGO_TARGET_DIR="$HOME/.cache/cargo-target/static-space"

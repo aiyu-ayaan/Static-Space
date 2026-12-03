@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
-use static_space_core::compose::slots;
+use static_space_core::compose::{slots, video};
 use static_space_core::config::Fit;
 use static_space_platform::Desktop;
 
@@ -12,7 +12,7 @@ mod actions;
 mod view;
 mod window;
 
-use actions::{clear, connected, load, paint, set, set_all, set_span, text};
+use actions::{clear, connected, load, set, set_all, set_span, show, text};
 
 const USAGE: &str = "usage:
   static-space                 open the window
@@ -61,13 +61,15 @@ fn run(
         ["clear", connector] => clear(desktop, config_path, connector),
         ["apply"] => {
             let config = load(config_path)?;
-            let slots = slots(&config, &connected(desktop)?);
+            let monitors = connected(desktop)?;
             // Never blacken a desktop that has nothing configured for it, e.g. at login.
-            if slots.iter().all(|s| s.photo.is_none()) {
+            if slots(&config, &monitors).iter().all(|s| s.photo.is_none())
+                && video(&config, &monitors).is_none()
+            {
                 return writeln!(out, "nothing to apply").map_err(text);
             }
             desktop.run_at_login().map_err(text)?;
-            paint(desktop, &slots)
+            show(desktop, &config, &monitors, false)
         }
         _ => Err(USAGE.into()),
     }
@@ -136,6 +138,7 @@ pub mod tests {
     pub struct Fake {
         pub applied: RefCell<Vec<Vec<Slot>>>,
         login: Cell<bool>,
+        pub video: RefCell<Vec<bool>>,
         fail: Option<PathBuf>,
     }
 
@@ -167,6 +170,10 @@ pub mod tests {
                     reason: "broken".into(),
                 })
                 .collect())
+        }
+        fn sync_video(&self, wanted: bool) -> Result<(), PlatformError> {
+            self.video.borrow_mut().push(wanted);
+            Ok(())
         }
         fn run_at_login(&self) -> Result<(), PlatformError> {
             self.login.set(true);

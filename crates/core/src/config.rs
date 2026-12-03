@@ -14,6 +14,17 @@ pub enum Kind {
     Video,
 }
 
+impl Kind {
+    /// Judged by the extension; anything unknown is treated as a photo.
+    pub fn of(path: &Path) -> Kind {
+        const VIDEOS: [&str; 6] = ["mp4", "mkv", "webm", "mov", "m4v", "avi"];
+        let video = path
+            .extension()
+            .is_some_and(|found| VIDEOS.iter().any(|v| found.eq_ignore_ascii_case(v)));
+        if video { Kind::Video } else { Kind::Photo }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Fit {
@@ -91,6 +102,14 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kind_follows_the_extension() {
+        assert_eq!(Kind::of(Path::new("/a/clip.MP4")), Kind::Video);
+        assert_eq!(Kind::of(Path::new("/a/clip.webm")), Kind::Video);
+        assert_eq!(Kind::of(Path::new("/a/photo.jpg")), Kind::Photo);
+        assert_eq!(Kind::of(Path::new("/a/mp4")), Kind::Photo);
+    }
 
     #[test]
     fn config_round_trips() {

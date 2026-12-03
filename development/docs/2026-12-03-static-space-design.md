@@ -37,8 +37,9 @@ megabytes resident. That counts as failure even if every feature works.
   HDMI-0 1080x1920 portrait, eDP-1-1 1920x1080), Intel UHD 610 plus NVIDIA
   GTX 1650. The planning pass found the X server running on the NVIDIA GPU.
 - Windows cannot be run or visually verified from this machine.
-- No development packages for mpv, GStreamer or libav are installed.
-  `libmpv-dev` is needed for video and requires `sudo`.
+- No development packages for mpv, GStreamer or libav were installed at design
+  time; `libmpv-dev` 0.37 has been installed since.
+  Installing it requires `sudo`.
 - The repository sits on an NTFS volume, so the Cargo target directory goes on
   an ext4 path.
 - GNOME 49 disables the X11 session and GNOME 50 removes it.

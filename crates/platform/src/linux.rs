@@ -2,20 +2,24 @@
 
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write;
 use std::os::unix::ffi::OsStringExt;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use directories::BaseDirs;
 use static_space_core::compose::{Failure, Slot, compose};
 use static_space_core::config::Fit;
+use static_space_core::ipc;
 use static_space_core::monitor::{Monitor, Rect, assign_ids};
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
 
-use crate::{Current, Desktop, PlatformError, dirs, file_uri};
+use crate::{Current, Desktop, PlatformError, dirs, file_uri, socket_path};
 
 pub struct Gnome;
 
@@ -41,6 +45,30 @@ impl Desktop for Gnome {
 
     fn set_photos(&self, slots: &[Slot]) -> Result<Vec<Failure>, PlatformError> {
         stitch(dirs()?.data_dir(), slots, gsettings)
+    }
+
+    fn sync_video(&self, wanted: bool) -> Result<(), PlatformError> {
+        if let Ok(mut daemon) = UnixStream::connect(socket_path()?) {
+            writeln!(daemon, "{}", ipc::RELOAD)?;
+            return Ok(());
+        }
+        if !wanted {
+            return Ok(());
+        }
+        let program = std::env::current_exe()?.with_file_name("static-spaced");
+        let cache = dirs()?.cache_dir().to_path_buf();
+        fs::create_dir_all(&cache)?;
+        Command::new(&program)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(cache.join("daemon.log"))?)
+            // Its own group, so closing the terminal leaves the wallpaper.
+            .process_group(0)
+            .spawn()
+            .map_err(|e| {
+                PlatformError::Desktop(format!("cannot start {}: {e}", program.display()))
+            })?;
+        Ok(())
     }
 
     fn run_at_login(&self) -> Result<(), PlatformError> {

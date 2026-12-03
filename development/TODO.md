@@ -22,9 +22,11 @@ Tick a box only when the change is made and its check has passed.
 
 ## M2 X11 video, one monitor - [#4](https://github.com/aiyu-ayaan/Static-Space/issues/4)
 
-- [ ] Plan written
-- [ ] Spike: mpv draws into an X11 desktop window
-- [ ] Spike: NVDEC, VA-API copy and software compared (RAM, VRAM, CPU)
+- [x] Plan written ([plan](docs/2026-12-03-m2-video-plan.md))
+- [ ] Spike: mpv draws into an X11 desktop window (draws; on-screen behaviour not yet confirmed)
+- [x] Spike: NVDEC, VA-API copy and software compared (RAM, VRAM, CPU)
+- [x] Daemon, player and `static-space set <connector> <video>`; memory recorded
+- [ ] Developer has watched it on the real desktop (checks in [spikes](docs/spikes.md))
 - [ ] Done: video loops behind windows, clicks pass through, not in alt-tab, survives Super+D
 
 ## M3 Multi-monitor and hotplug - [#5](https://github.com/aiyu-ayaan/Static-Space/issues/5)

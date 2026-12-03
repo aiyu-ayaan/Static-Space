@@ -63,6 +63,18 @@ pub fn slots(config: &Config, monitors: &[Monitor]) -> Vec<Slot> {
         .collect()
 }
 
+/// The first connected monitor with a video. A photo that spans hides it.
+pub fn video(config: &Config, monitors: &[Monitor]) -> Option<(Rect, PathBuf, Fit)> {
+    if config.span.as_ref().is_some_and(|a| a.kind == Kind::Photo) {
+        return None;
+    }
+    // shortcut: one video only; return all of them for multi-monitor video.
+    monitors.iter().find_map(|m| {
+        let a = config.monitor.get(&m.id)?;
+        (a.kind == Kind::Video).then(|| (m.rect, a.path.clone(), a.fit))
+    })
+}
+
 /// Unreadable photos leave their monitor black and are listed in the result.
 pub fn compose(slots: &[Slot]) -> Result<(RgbImage, Vec<Failure>), ComposeError> {
     let rects: Vec<Rect> = slots.iter().map(|s| s.rect).collect();
@@ -225,6 +237,41 @@ mod tests {
 
     fn solid(path: &Path, w: u32, h: u32, colour: Rgb<u8>) {
         RgbImage::from_pixel(w, h, colour).save(path).unwrap();
+    }
+
+    #[test]
+    fn video_skips_unplugged_monitors_and_photo_spans() {
+        let rect = Rect {
+            x: 5,
+            y: 0,
+            w: 8,
+            h: 8,
+        };
+        let monitors = [Monitor {
+            id: "here".into(),
+            connector: "DP-0".into(),
+            rect,
+            primary: true,
+        }];
+        let assigned = |kind, path: &str| crate::config::Assignment {
+            kind,
+            path: path.into(),
+            fit: Fit::Fit,
+        };
+        let mut config = Config::default();
+        config
+            .monitor
+            .insert("gone".into(), assigned(Kind::Video, "/a.mp4"));
+        assert_eq!(video(&config, &monitors), None);
+        config
+            .monitor
+            .insert("here".into(), assigned(Kind::Video, "/b.mp4"));
+        assert_eq!(
+            video(&config, &monitors),
+            Some((rect, "/b.mp4".into(), Fit::Fit))
+        );
+        config.span = Some(assigned(Kind::Photo, "/wide.jpg"));
+        assert_eq!(video(&config, &monitors), None);
     }
 
     #[test]

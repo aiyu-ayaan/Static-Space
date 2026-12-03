@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use static_space_core::compose::{Slot, readable, recognised, slots};
+use static_space_core::compose::{Slot, readable, recognised, slots, video};
 use static_space_core::config::{Assignment, Config, Fit, Kind};
 use static_space_core::monitor::Monitor;
 use static_space_platform::Desktop;
@@ -134,6 +134,9 @@ pub fn set_span(
     fit: Fit,
 ) -> Result<(), String> {
     change(desktop, config_path, file, fit, |config, _, photo| {
+        if photo.kind == Kind::Video {
+            return Err("a video cannot span monitors".into());
+        }
         config.span = Some(photo);
         Ok(())
     })
@@ -149,12 +152,24 @@ fn change(
     let mut config = load(config_path)?;
     let monitors = connected(desktop)?;
     let path = std::path::absolute(file).map_err(text)?;
-    readable(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let kind = Kind::Photo;
+    let kind = Kind::of(&path);
+    match kind {
+        Kind::Photo => readable(&path),
+        // The player decodes it; here it only has to be a file that opens.
+        Kind::Video => std::fs::File::open(&path)
+            .and_then(|f| f.metadata())
+            .map_err(|e| e.to_string())
+            .and_then(|m| {
+                (m.is_file() && m.len() > 0)
+                    .then_some(())
+                    .ok_or_else(|| "not a video file".into())
+            }),
+    }
+    .map_err(|e| format!("{}: {e}", path.display()))?;
     edit(&mut config, &monitors, Assignment { kind, path, fit })?;
     save(&config, config_path)?;
     desktop.run_at_login().map_err(text)?;
-    paint(desktop, &slots(&config, &monitors))
+    show(desktop, &config, &monitors, false)
 }
 
 pub fn clear(desktop: &dyn Desktop, config_path: &Path, connector: &str) -> Result<(), String> {
@@ -162,14 +177,36 @@ pub fn clear(desktop: &dyn Desktop, config_path: &Path, connector: &str) -> Resu
     let monitors = connected(desktop)?;
     let id = &find(&monitors, connector)?.id;
     // While spanned there is one photo to remove; the others come back.
-    if config.span.take().is_none() && config.monitor.remove(id).is_none() {
-        return Err(format!("nothing is set on {connector}"));
-    }
+    let removed = match config.span.take() {
+        Some(span) => span,
+        None => config
+            .monitor
+            .remove(id)
+            .ok_or_else(|| format!("nothing is set on {connector}"))?,
+    };
     save(&config, config_path)?;
-    paint(desktop, &slots(&config, &monitors))
+    show(desktop, &config, &monitors, removed.kind == Kind::Photo)
 }
 
-pub fn paint(desktop: &dyn Desktop, slots: &[Slot]) -> Result<(), String> {
+/// Puts the config on screen. With no photo anywhere the system wallpaper is
+/// left alone, unless a photo was just removed.
+pub fn show(
+    desktop: &dyn Desktop,
+    config: &Config,
+    monitors: &[Monitor],
+    removed_photo: bool,
+) -> Result<(), String> {
+    desktop
+        .sync_video(video(config, monitors).is_some())
+        .map_err(text)?;
+    let slots = slots(config, monitors);
+    if !removed_photo && slots.iter().all(|s| s.photo.is_none()) {
+        return Ok(());
+    }
+    paint(desktop, &slots)
+}
+
+fn paint(desktop: &dyn Desktop, slots: &[Slot]) -> Result<(), String> {
     let failures = desktop.set_photos(slots).map_err(text)?;
     if failures.is_empty() {
         return Ok(());
@@ -303,6 +340,51 @@ mod tests {
         set_span(&fake, &config, &file, Fit::Fill).unwrap();
         set(&fake, &config, "DP-0", &file, Fit::Center).unwrap();
         assert_eq!(load(&config).unwrap().monitor["edid:2"].fit, Fit::Fill);
+    }
+
+    fn clip(dir: &Path) -> PathBuf {
+        let path = dir.join("clip.mp4");
+        std::fs::write(&path, "frames").unwrap();
+        path
+    }
+
+    #[test]
+    fn a_video_starts_the_daemon_and_leaves_the_wallpaper_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let fake = Fake::default();
+        set(&fake, &config, "DP-0", &clip(dir.path()), Fit::Fill).unwrap();
+        assert_eq!(load(&config).unwrap().monitor["edid:1"].kind, Kind::Video);
+        assert_eq!(*fake.video.borrow(), [true]);
+        assert!(fake.applied.borrow().is_empty());
+        clear(&fake, &config, "DP-0").unwrap();
+        assert_eq!(*fake.video.borrow(), [true, false]);
+        assert!(fake.applied.borrow().is_empty());
+    }
+
+    #[test]
+    fn replacing_the_last_video_tells_the_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let fake = Fake::default();
+        set(&fake, &config, "DP-0", &clip(dir.path()), Fit::Fill).unwrap();
+        set(&fake, &config, "DP-0", &photo(dir.path()), Fit::Fill).unwrap();
+        assert_eq!(*fake.video.borrow(), [true, false]);
+        assert_eq!(fake.applied.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_video_cannot_span() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let fake = Fake::default();
+        let error = set_span(&fake, &config, &clip(dir.path()), Fit::Fill).unwrap_err();
+        assert!(error.contains("span"), "{error}");
+        let empty = dir.path().join("empty.mp4");
+        std::fs::write(&empty, "").unwrap();
+        assert!(set(&fake, &config, "DP-0", &empty, Fit::Fill).is_err());
+        assert!(!config.exists());
+        assert!(fake.video.borrow().is_empty());
     }
 
     #[test]

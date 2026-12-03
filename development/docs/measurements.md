@@ -39,3 +39,41 @@ available from the crate index.
 | `set all` with a 7999 x 5335 photo | 3.5 s (4.0 s before decoding it once), peak 443 MB, process exits |
 
 Library tiles are not virtualised, so memory grows with the number of photos.
+
+## Video decode and output paths (2026-12-03, M2 spike)
+
+mpv 0.37, NVIDIA 580 driver, X server on the GTX 1650, window on the 1920x1080
+laptop panel. Generated `testsrc2` H.264 clip, 30 fps, which is cheaper to
+decode than most real footage. One run each, read after 8 s; CPU is percent of
+one core over the next 10 s; VRAM is the process entry in `nvidia-smi`.
+
+| Output and decoder | RSS | PSS | VRAM | CPU | Note |
+|---|---|---|---|---|---|
+| Vulkan, NVDEC | 430-456 MB | 353-375 MB | 303 MB | 3% | |
+| Vulkan, NVDEC copy | 439 MB | 363 MB | 243 MB | 7% | |
+| Vulkan, software | 445 MB | 365 MB | 83 MB | 17% | |
+| EGL (NVIDIA), NVDEC | 309 MB | 264 MB | 319 MB | 3% | |
+| Xv, NVDEC copy | 216 MB | 197 MB | 148 MB | 13% | |
+| Xv, VA-API copy (Intel) | 117 MB | 94 MB | not listed | 19% | |
+| Xv, software, auto threads | 158 MB | 139 MB | not listed | 16% | |
+| **Xv, software, 2 threads (chosen)** | 110 MB | 90 MB | not listed | 15% | |
+| Xv, software, 2 threads, 2560x1440 clip | 138 MB | 119 MB | not listed | 26% | no dropped frames |
+| X11, software, 2 threads | 122 MB | 103 MB | not listed | 43% | fallback |
+| VDPAU | 101 MB | 81 MB | 44 MB | - | playback stalls, unusable |
+
+EGL without forcing the NVIDIA vendor fell back to software GL (655% CPU).
+"Not listed" means `nvidia-smi` shows no entry for the process; memory the X
+server holds for the Xv surface is not counted.
+
+Chosen: `vo=xv,x11` with software decode on two threads, because RAM and VRAM
+come first. The price is CPU: about 15% of a core against 3% with NVDEC.
+
+## Daemon and player (2026-12-03, release build, 1920x1080 clip)
+
+| Process | RSS | PSS | Private dirty |
+|---|---|---|---|
+| `static-spaced` | 2.6 MB | 0.9 MB | 0.2 MB |
+| `static-space-player` | 108 MB | 87 MB | 55 MB |
+
+The daemon used no CPU tick in 10 s and maps no mpv or GPU library (`ldd`).
+Single run.

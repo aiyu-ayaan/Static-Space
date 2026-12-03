@@ -9,8 +9,13 @@ use static_space_core::monitor::Monitor;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_video;
 #[cfg(not(target_os = "linux"))]
 mod windows;
+
+#[cfg(target_os = "linux")]
+pub use linux_video::VideoWindow;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PlatformError {
@@ -47,6 +52,9 @@ pub trait Desktop {
     fn set_photos(&self, slots: &[Slot]) -> Result<Vec<Failure>, PlatformError>;
     /// Runs `static-space apply` at every login.
     fn run_at_login(&self) -> Result<(), PlatformError>;
+    /// Tells a running video daemon the config changed, and starts one when
+    /// `wanted` and none runs.
+    fn sync_video(&self, wanted: bool) -> Result<(), PlatformError>;
 }
 
 pub fn desktop() -> Result<Box<dyn Desktop>, PlatformError> {
@@ -58,6 +66,15 @@ pub fn desktop() -> Result<Box<dyn Desktop>, PlatformError> {
 
 pub fn config_path() -> Result<PathBuf, PlatformError> {
     Ok(dirs()?.config_dir().join("config.toml"))
+}
+
+/// Where the daemon listens.
+pub fn socket_path() -> Result<PathBuf, PlatformError> {
+    let base = directories::BaseDirs::new().ok_or(PlatformError::NoHome)?;
+    let dir = base.runtime_dir().ok_or(PlatformError::Unsupported(
+        "a session without XDG_RUNTIME_DIR",
+    ))?;
+    Ok(dir.join("static-space.sock"))
 }
 
 /// Where thumbnails are kept.

@@ -1,4 +1,4 @@
-//! `static-space`: command line now, settings window from M5.
+//! `static-space`: the settings window, or a command when given arguments.
 
 use std::io::Write;
 use std::path::Path;
@@ -10,10 +10,12 @@ use static_space_platform::Desktop;
 
 mod actions;
 mod view;
+mod window;
 
 use actions::{clear, connected, load, paint, set, text};
 
 const USAGE: &str = "usage:
+  static-space                 open the window
   static-space monitors
   static-space set <connector> <file> [--fit fill|fit|stretch|center]
   static-space clear <connector>
@@ -21,12 +23,19 @@ const USAGE: &str = "usage:
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        return report(window::open());
+    }
     let result = static_space_platform::desktop()
         .and_then(|d| Ok((d, static_space_platform::config_path()?)))
         .map_err(|e| e.to_string())
         .and_then(|(desktop, config)| {
             run(&args, desktop.as_ref(), &config, &mut std::io::stdout())
         });
+    report(result)
+}
+
+fn report(result: Result<(), String>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

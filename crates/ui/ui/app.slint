@@ -1,0 +1,323 @@
+import { Button, ComboBox, ScrollView, Palette } from "std-widgets.slint";
+
+export struct ScreenData {
+    connector: string,
+    primary: bool,
+    // position and size as fractions of the whole layout
+    x: float, y: float, w: float, h: float,
+    resolution: string,
+    status: string,
+    file: string,
+    fit: int,
+    has-photo: bool,
+    has-preview: bool,
+    preview: image,
+    // photo placement as fractions of the monitor
+    px: float, py: float, pw: float, ph: float,
+}
+
+export struct Item {
+    name: string,
+    readable: bool,
+    thumb: image,
+}
+
+// Tokens from the design document.
+global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> background: dark ? #1e1f22 : #f4f5f7;
+    out property <color> surface: dark ? #2a2c30 : #ffffff;
+    out property <color> text: dark ? #f1f2f4 : #1a1c1f;
+    out property <color> muted: dark ? #a9adb5 : #565b64;
+    out property <color> selection: dark ? #f2a93b : #8a5300;
+    out property <color> error: dark ? #ff8a80 : #b3261e;
+}
+
+component Label inherits Text {
+    color: Theme.text;
+    overflow: elide;
+}
+
+component Muted inherits Label {
+    color: Theme.muted;
+}
+
+// A clickable area that also works with Tab, Enter and Space.
+component Pressable inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    out property <bool> focused: scope.has-focus;
+    callback activated();
+    callback gained-focus();
+
+    background: Theme.surface;
+    border-radius: 6px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.activated(); }
+
+    scope := FocusScope {
+        changed has-focus => {
+            if self.has-focus { root.gained-focus(); }
+        }
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.activated();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { scope.focus(); root.activated(); }
+    }
+
+    @children
+
+    Rectangle {
+        border-radius: 6px;
+        border-width: root.selected ? 3px : 1px;
+        border-color: root.selected ? Theme.selection : Theme.muted;
+    }
+
+    // Focus ring, outside the element so it differs from selection by shape.
+    if scope.has-focus: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: root.width + 8px;
+        height: root.height + 8px;
+        border-radius: 9px;
+        border-width: 2px;
+        border-color: Theme.selection;
+    }
+}
+
+export component App inherits Window {
+    in property <[ScreenData]> screens;
+    in property <[Item]> library;
+    in property <float> aspect: 1;
+    in property <string> error;
+    in property <bool> busy;
+    in property <bool> picking;
+    in-out property <int> selected;
+    // Value of the fit dropdown. The dropdown writes to it, so it is set
+    // again on every selection change and snapshot.
+    in-out property <int> fit;
+    // True once the first snapshot has arrived.
+    in property <bool> loaded;
+
+    property <bool> has-selection: root.selected < root.screens.length;
+    property <ScreenData> current: root.screens[root.selected];
+
+    callback add-files();
+    callback assign(int /* library index */);
+    callback set-fit(int);
+    callback remove();
+    // The worker has put a snapshot in the channel.
+    callback snapshot-ready();
+
+    title: "Static-Space";
+    min-width: 760px;
+    min-height: 560px;
+    preferred-width: 960px;
+    preferred-height: 680px;
+    background: Theme.background;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 16px;
+
+        HorizontalLayout {
+            Label {
+                text: "Static-Space";
+                font-size: 20px;
+                font-weight: 700;
+            }
+            Muted {
+                text: root.busy ? "Applying…" : "";
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+
+        // The monitor map, drawn to scale.
+        Rectangle {
+            min-height: 220px;
+            vertical-stretch: 3;
+
+            map := Rectangle {
+                width: min(parent.width - 8px, (parent.height - 8px) * root.aspect);
+                height: self.width / root.aspect;
+
+                for screen[index] in root.screens: Pressable {
+                    x: map.width * screen.x + 3px;
+                    y: map.height * screen.y + 3px;
+                    width: map.width * screen.w - 6px;
+                    height: map.height * screen.h - 6px;
+                    selected: index == root.selected;
+                    label: "Monitor " + screen.connector + ", " + screen.status
+                        + (self.selected ? ", selected" : "");
+                    activated => {
+                        root.selected = index;
+                        root.fit = screen.fit;
+                    }
+
+                    Rectangle {
+                        clip: true;
+                        border-radius: 6px;
+                        if screen.has-preview: Image {
+                            x: parent.width * screen.px;
+                            y: parent.height * screen.py;
+                            width: parent.width * screen.pw;
+                            height: parent.height * screen.ph;
+                            source: screen.preview;
+                            image-fit: fill;
+                        }
+                        Rectangle {
+                            y: parent.height - self.height;
+                            height: caption.preferred-height;
+                            background: Theme.surface;
+                            caption := VerticalLayout {
+                                padding: 6px;
+                                Label {
+                                    text: screen.connector + (screen.primary ? " (primary)" : "");
+                                    font-weight: 600;
+                                }
+                                Muted {
+                                    text: screen.status;
+                                    font-size: 11px;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 16px;
+            vertical-stretch: 2;
+            // Room for every control of the monitor panel.
+            min-height: 240px;
+
+            VerticalLayout {
+                spacing: 10px;
+                horizontal-stretch: 1;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    Label {
+                        text: "Library";
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button {
+                        text: "Add files";
+                        enabled: !root.picking;
+                        clicked => { root.add-files(); }
+                    }
+                }
+
+                if root.loaded && root.library.length == 0: Muted {
+                    text: "No photos yet. Add files, then pick one for the selected monitor.";
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+
+                if root.library.length > 0: scroll := ScrollView {
+                    vertical-stretch: 1;
+                    property <length> cell: 132px;
+                    property <int> columns: max(1, floor(self.visible-width / self.cell));
+                    content-width: self.visible-width;
+                    content-height: ceil(root.library.length / self.columns) * 108px + 8px;
+
+                    for item[index] in root.library: Pressable {
+                        x: mod(index, scroll.columns) * scroll.cell + 6px;
+                        y: floor(index / scroll.columns) * 108px + 6px;
+                        width: scroll.cell - 12px;
+                        height: 96px;
+                        label: item.readable ? "Use " + item.name : item.name + ", cannot be read";
+                        activated => {
+                            if item.readable { root.assign(index); }
+                        }
+                        // Keep the keyboard focus in view.
+                        gained-focus => {
+                            if self.y + scroll.content-y < 0 {
+                                scroll.content-y = 6px - self.y;
+                            } else if self.y + self.height + scroll.content-y > scroll.visible-height {
+                                scroll.content-y = scroll.visible-height - self.y - self.height - 6px;
+                            }
+                        }
+
+                        VerticalLayout {
+                            padding: 5px;
+                            spacing: 3px;
+                            if item.readable: Image {
+                                source: item.thumb;
+                                image-fit: contain;
+                                height: 66px;
+                            }
+                            if !item.readable: Muted {
+                                text: "Cannot be read";
+                                height: 66px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            Muted {
+                                text: item.name;
+                                font-size: 11px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 240px;
+                background: Theme.surface;
+                border-radius: 8px;
+
+                if root.has-selection: VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+                    alignment: start;
+
+                    Label {
+                        text: root.current.connector;
+                        font-weight: 600;
+                    }
+                    Muted { text: root.current.resolution; }
+                    Label {
+                        text: root.current.has-photo ? root.current.file : root.current.status;
+                    }
+                    if root.current.has-photo: Muted { text: root.current.status; }
+                    Muted { text: "Fit"; }
+                    ComboBox {
+                        model: ["Fill", "Fit", "Stretch", "Center"];
+                        current-index <=> root.fit;
+                        enabled: root.current.has-photo;
+                        accessible-label: "Fit";
+                        selected => { root.set-fit(self.current-index); }
+                    }
+                    Button {
+                        text: "Remove";
+                        enabled: root.current.has-photo;
+                        clicked => { root.remove(); }
+                    }
+                }
+            }
+        }
+
+        if root.error != "": Text {
+            text: "Error: " + root.error;
+            color: Theme.error;
+            wrap: word-wrap;
+            max-height: 80px;
+            overflow: elide;
+        }
+    }
+}

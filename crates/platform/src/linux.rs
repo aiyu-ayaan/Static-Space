@@ -1,22 +1,40 @@
 //! GNOME on X11: monitors through RandR, wallpaper through `gsettings`.
 
+use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use directories::BaseDirs;
 use static_space_core::compose::{Failure, Slot, compose};
+use static_space_core::config::Fit;
 use static_space_core::monitor::{Monitor, Rect, assign_ids};
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
 
-use crate::{Desktop, PlatformError, dirs, file_uri};
+use crate::{Current, Desktop, PlatformError, dirs, file_uri};
 
 pub struct Gnome;
 
 impl Desktop for Gnome {
+    fn current_wallpaper(&self) -> Option<Current> {
+        const BACKGROUND: &str = "org.gnome.desktop.background";
+        let dark = read_setting("org.gnome.desktop.interface", "color-scheme")
+            .is_some_and(|s| s.contains("dark"));
+        let key = if dark {
+            "picture-uri-dark"
+        } else {
+            "picture-uri"
+        };
+        current(
+            &read_setting(BACKGROUND, "picture-options")?,
+            &read_setting(BACKGROUND, key)?,
+        )
+    }
+
     fn monitors(&self) -> Result<Vec<Monitor>, PlatformError> {
         read_monitors().map_err(|e| PlatformError::Monitors(e.to_string()))
     }
@@ -33,6 +51,47 @@ impl Desktop for Gnome {
         fs::write(dir.join("static-space.desktop"), entry)?;
         Ok(())
     }
+}
+
+/// Reads the values as `gsettings get` prints them.
+fn current(options: &str, uri: &str) -> Option<Current> {
+    let unquote = |s: &str| s.trim().trim_matches('\'').to_owned();
+    let (fit, spanned) = match unquote(options).as_str() {
+        "none" => return None,
+        "scaled" => (Fit::Fit, false),
+        "stretched" => (Fit::Stretch, false),
+        // Tiled looks closest to centred in a small preview.
+        "centered" | "wallpaper" => (Fit::Center, false),
+        "spanned" => (Fit::Fill, true),
+        _ => (Fit::Fill, false),
+    };
+    let escaped = unquote(uri);
+    let path = unescape(escaped.strip_prefix("file://")?);
+    Some(Current { path, fit, spanned })
+}
+
+fn unescape(text: &str) -> PathBuf {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&first, tail)) = rest.split_first() {
+        let hex = tail
+            .get(..2)
+            .filter(|_| first == b'%')
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        bytes.push(hex.unwrap_or(first));
+        rest = &tail[if hex.is_some() { 2 } else { 0 }..];
+    }
+    OsString::from_vec(bytes).into()
+}
+
+fn read_setting(schema: &str, key: &str) -> Option<String> {
+    let output = Command::new("gsettings")
+        .args(["get", schema, key])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    String::from_utf8(output.stdout).ok()
 }
 
 fn read_monitors() -> Result<Vec<Monitor>, Box<dyn std::error::Error>> {
@@ -150,8 +209,6 @@ fn autostart_entry(exe: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use static_space_core::config::Fit;
-
     use super::*;
 
     fn slot(photo: &Path) -> Slot {
@@ -216,6 +273,28 @@ mod tests {
         assert!(
             entry.contains("\nExec=\"/a b/\\\\$x%%/static-space\" apply\n"),
             "{entry}"
+        );
+    }
+
+    #[test]
+    fn current_wallpaper_is_read_from_gsettings_output() {
+        let got = current("'zoom'\n", "'file:///a%20b/%C3%A9.png'\n").unwrap();
+        assert_eq!(got.path, Path::new("/a b/é.png"));
+        assert_eq!((got.fit, got.spanned), (Fit::Fill, false));
+        assert!(current("'spanned'", "'file:///a'").unwrap().spanned);
+        for (name, fit) in [
+            ("'scaled'", Fit::Fit),
+            ("'stretched'", Fit::Stretch),
+            ("'centered'", Fit::Center),
+        ] {
+            assert_eq!(current(name, "'file:///a'").unwrap().fit, fit);
+        }
+        assert_eq!(current("'none'", "'file:///a'"), None);
+        assert_eq!(current("'zoom'", "''"), None);
+        assert_eq!(current("'zoom'", "'https://x/y.png'"), None);
+        assert_eq!(
+            current("'zoom'", "'file:///bad%zz%2'").unwrap().path,
+            Path::new("/bad%zz%2")
         );
     }
 }

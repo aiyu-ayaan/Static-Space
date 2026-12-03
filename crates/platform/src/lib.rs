@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
 use static_space_core::compose::{ComposeError, Failure, Slot};
+use static_space_core::config::Fit;
 use static_space_core::monitor::Monitor;
 
 #[cfg(target_os = "linux")]
@@ -27,7 +28,20 @@ pub enum PlatformError {
     Io(#[from] std::io::Error),
 }
 
+/// The wallpaper the operating system shows now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Current {
+    pub path: PathBuf,
+    pub fit: Fit,
+    /// One image over all monitors instead of one copy on each.
+    pub spanned: bool,
+}
+
 pub trait Desktop {
+    /// `None` when there is no picture, or it cannot be asked for.
+    fn current_wallpaper(&self) -> Option<Current> {
+        None
+    }
     fn monitors(&self) -> Result<Vec<Monitor>, PlatformError>;
     /// If every photo fails, the desktop is left untouched.
     fn set_photos(&self, slots: &[Slot]) -> Result<Vec<Failure>, PlatformError>;

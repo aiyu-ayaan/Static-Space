@@ -193,14 +193,15 @@ fn read(desktop: Option<&dyn Desktop>, config_path: &Path, cache: &Path) -> Snap
         }
         None => Vec::new(),
     };
+    let system = desktop.and_then(Desktop::current_wallpaper);
     Snapshot {
-        screens: screens(&config, &monitors)
+        screens: screens(&config, &monitors, system.as_ref())
             .into_iter()
             .map(|s| {
                 let thumb = s
-                    .photo
+                    .backdrop
                     .as_ref()
-                    .and_then(|(path, _)| thumbnail(path, cache).ok());
+                    .and_then(|b| thumbnail(&b.path, cache).ok());
                 (s, thumb)
             })
             .collect(),
@@ -281,11 +282,12 @@ fn screen_data(s: Screen, thumb: Option<Thumb>) -> ScreenData {
         has_photo: s.photo.is_some(),
         ..ScreenData::default()
     };
-    if let Some(thumb) = thumb {
-        let p = placement(thumb.source, s.size, fit);
+    if let (Some(thumb), Some(backdrop)) = (thumb, s.backdrop) {
+        let area = backdrop.area;
+        let p = placement(thumb.source, (area.w, area.h), backdrop.fit);
         data.has_preview = true;
-        data.px = p.x as f32 / s.size.0.max(1) as f32;
-        data.py = p.y as f32 / s.size.1.max(1) as f32;
+        data.px = (p.x + i64::from(area.x)) as f32 / s.size.0.max(1) as f32;
+        data.py = (p.y + i64::from(area.y)) as f32 / s.size.1.max(1) as f32;
         data.pw = p.w as f32 / s.size.0.max(1) as f32;
         data.ph = p.h as f32 / s.size.1.max(1) as f32;
         data.preview = picture(&thumb.image);

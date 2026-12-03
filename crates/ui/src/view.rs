@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use static_space_core::config::{Config, Fit, Kind};
 use static_space_core::layout::bounding_box;
 use static_space_core::monitor::{Monitor, Rect};
+use static_space_platform::Current;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Screen {
@@ -18,9 +19,19 @@ pub struct Screen {
     pub size: (u32, u32),
     pub photo: Option<(PathBuf, Fit)>,
     pub status: String,
+    /// The picture to draw on the monitor.
+    pub backdrop: Option<Backdrop>,
 }
 
-pub fn screens(config: &Config, monitors: &[Monitor]) -> Vec<Screen> {
+#[derive(Debug, Clone, PartialEq)]
+pub struct Backdrop {
+    pub path: PathBuf,
+    pub fit: Fit,
+    /// Where the picture is fitted, relative to the monitor's top left corner.
+    pub area: Rect,
+}
+
+pub fn screens(config: &Config, monitors: &[Monitor], system: Option<&Current>) -> Vec<Screen> {
     let Some(all) = layout(monitors) else {
         return Vec::new();
     };
@@ -28,7 +39,7 @@ pub fn screens(config: &Config, monitors: &[Monitor]) -> Vec<Screen> {
     monitors
         .iter()
         .map(|m| {
-            let (photo, status) = match config.monitor.get(&m.id) {
+            let (photo, mut status) = match config.monitor.get(&m.id) {
                 None => (None, "No wallpaper"),
                 Some(a) if a.kind == Kind::Video => (None, "Video is not supported yet"),
                 Some(a) => {
@@ -40,7 +51,38 @@ pub fn screens(config: &Config, monitors: &[Monitor]) -> Vec<Screen> {
                     (Some((a.path.clone(), a.fit)), status)
                 }
             };
+            let own_area = Rect {
+                x: 0,
+                y: 0,
+                w: m.rect.w,
+                h: m.rect.h,
+            };
+            let backdrop = match (&photo, system) {
+                (Some((path, fit)), _) => Some(Backdrop {
+                    path: path.clone(),
+                    fit: *fit,
+                    area: own_area,
+                }),
+                (None, Some(os)) => Some(Backdrop {
+                    path: os.path.clone(),
+                    fit: os.fit,
+                    area: if os.spanned {
+                        Rect {
+                            x: all.x - m.rect.x,
+                            y: all.y - m.rect.y,
+                            ..all
+                        }
+                    } else {
+                        own_area
+                    },
+                }),
+                (None, None) => None,
+            };
+            if system.is_some() && status == "No wallpaper" {
+                status = "System wallpaper";
+            }
             Screen {
+                backdrop,
                 connector: m.connector.clone(),
                 primary: m.primary,
                 x: part(m.rect.x, all.x, all.w),
@@ -98,7 +140,7 @@ mod tests {
             monitor("A", -100, 100, 200, false),
             monitor("B", 0, 300, 100, true),
         ];
-        let got = screens(&Config::default(), &monitors);
+        let got = screens(&Config::default(), &monitors, None);
         assert_eq!((got[0].x, got[0].w, got[0].h), (0.0, 0.25, 1.0));
         assert_eq!((got[1].x, got[1].w, got[1].h), (0.25, 0.75, 0.5));
         assert_eq!(aspect(&monitors), 2.0);
@@ -118,7 +160,7 @@ mod tests {
         assigned(&mut config, "id-a", Kind::Photo, there.clone());
         assigned(&mut config, "id-b", Kind::Photo, dir.path().join("gone"));
         assigned(&mut config, "id-c", Kind::Video, there.clone());
-        let got = screens(&config, &monitors);
+        let got = screens(&config, &monitors, None);
         let words: Vec<_> = got.iter().map(|s| s.status.as_str()).collect();
         assert_eq!(
             words,
@@ -131,5 +173,44 @@ mod tests {
         );
         assert_eq!(got[0].photo, Some((there, Fit::Fit)));
         assert_eq!(got[2].photo, None);
+    }
+
+    #[test]
+    fn monitors_without_a_photo_show_the_system_wallpaper() {
+        let monitors = [
+            monitor("A", 0, 100, 200, false),
+            monitor("B", 100, 300, 100, true),
+        ];
+        let mut config = Config::default();
+        assigned(&mut config, "id-B", Kind::Photo, "/own.png".into());
+        let mut system = Current {
+            path: "/os.png".into(),
+            fit: Fit::Fill,
+            spanned: true,
+        };
+        let got = screens(&config, &monitors, Some(&system));
+        assert_eq!(got[0].status, "System wallpaper");
+        assert_eq!(got[0].photo, None);
+        let area = |x, w, h| Rect { x, y: 0, w, h };
+        let os = got[0].backdrop.clone().unwrap();
+        assert_eq!(
+            (os.path.as_path(), os.area),
+            ("/os.png".as_ref(), area(0, 400, 200))
+        );
+        let own = got[1].backdrop.clone().unwrap();
+        assert_eq!(
+            (own.path.as_path(), own.area),
+            ("/own.png".as_ref(), area(0, 300, 100))
+        );
+        // Spanned: the second monitor looks at the same picture from further right.
+        let both = screens(&Config::default(), &monitors, Some(&system));
+        assert_eq!(both[1].backdrop.clone().unwrap().area, area(-100, 400, 200));
+        system.spanned = false;
+        let each = screens(&Config::default(), &monitors, Some(&system));
+        assert_eq!(each[1].backdrop.clone().unwrap().area, area(0, 300, 100));
+        assert_eq!(
+            screens(&Config::default(), &monitors, None)[0].backdrop,
+            None
+        );
     }
 }

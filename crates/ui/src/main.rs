@@ -53,6 +53,7 @@ fn run(
             if slots.iter().all(|s| s.photo.is_none()) {
                 return writeln!(out, "nothing to apply").map_err(text);
             }
+            desktop.run_at_login().map_err(text)?;
             paint(desktop, &slots)
         }
         _ => Err(USAGE.into()),
@@ -242,6 +243,9 @@ mod tests {
                 .unwrap()
                 .contains("DP-0  8x8+0+0  primary")
         );
+        let later = Fake::default();
+        call(&later, &config, &["apply"]).unwrap();
+        assert!(later.login.get(), "apply writes the login entry too");
         call(&fake, &config, &["clear", "DP-0"]).unwrap();
         assert!(Config::load(&config).unwrap().monitor.is_empty());
         assert_eq!(fake.applied.borrow()[1][0].photo, None);

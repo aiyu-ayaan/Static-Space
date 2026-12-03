@@ -44,11 +44,12 @@ Photos first ([plan](docs/2026-12-03-m5-photos-ui-plan.md), [redesign](docs/2026
 - [x] Monitor map, library, fit and remove, by mouse and keyboard (checked on a virtual display)
 - [x] Apply to one monitor, all monitors, or span; system wallpaper shown on unset monitors
 - [x] Add whole folders (subfolders included); sharper monitor previews
+- [x] Video wallpapers in UI: library import (files and folders) with cached frame thumbnails, monitor previews/badges, fit/remove, span guard, and daemon teardown on photo switch (checked on a virtual display)
 - [ ] A window left open does not notice changes made elsewhere
 - [ ] Debian package with every dependency, checked in a clean container
 - [ ] Developer has used the window on the real desktop
 
-- [ ] Done: power rules page and video controls (after M2 to M4)
+- [ ] Done: power rules page and remaining video controls (after M2 to M4)
 
 ## M6 Windows - [#8](https://github.com/aiyu-ayaan/Static-Space/issues/8)
 

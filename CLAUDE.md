@@ -15,10 +15,13 @@ written in Rust. The first priority is low RAM and VRAM. Licence: GPL-3.0-only.
 
 ## State
 
-M1 photo wallpaper works on GNOME X11. The photo settings window (part of M5) is
-done, with apply to one monitor, all monitors or span. M2 video on one monitor is
-built (command line only); its on-screen check is open. Open: Debian package,
-logout/login check, M3 and M4.
+M1 photo wallpaper works on GNOME X11. The settings window (part of M5) supports
+photos and videos: library import (files and folders, cached video frame
+thumbnails), monitor map with video previews/badges, fit and remove, and apply
+to one monitor, all monitors, or span (photos only; videos guarded against
+span). M2 video on one monitor is built (CLI and settings UI); its real-desktop
+on-screen check is open. Open: Debian package, logout/login check, real-desktop
+checks for M2/M5, M3, M4, and the power rules page.
 The default branch is `master`.
 
 ## Architecture
@@ -50,6 +53,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo check --target x86_64-pc-windows-gnu
 ```
+
+Or build the workspace and run `static-space` via `./run.sh [--release] [args...]`.
 
 ## Working on this repo
 

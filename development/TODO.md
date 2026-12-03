@@ -66,7 +66,7 @@ Photos first ([plan](docs/2026-12-03-m5-photos-ui-plan.md), [redesign](docs/2026
 ## Releases
 
 - [x] Marker-driven release pipeline and Linux install script ([RELEASE.md](docs/RELEASE.md))
-- [ ] `v0.0.1-alpha.1` published and installed with the one-line installer
+- [x] `v0.0.1-alpha.1` published and installed with the one-line installer - [#11](https://github.com/aiyu-ayaan/Static-Space/issues/11)
 
 ## Later
 

@@ -127,8 +127,8 @@ pub struct Thumb {
     pub source: (u32, u32),
 }
 
-/// A small copy of a photo, kept in `cache` until the file changes.
-pub fn thumbnail(path: &Path, cache: &Path, side: u32) -> Result<Thumb, String> {
+/// Stable cache key for `path` at `side`, invalidated when size or mtime changes.
+pub fn cache_key(path: &Path, side: u32) -> Result<String, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     hash.update(path.as_os_str().as_encoded_bytes());
@@ -137,22 +137,55 @@ pub fn thumbnail(path: &Path, cache: &Path, side: u32) -> Result<Thumb, String> 
     if let Ok(age) = meta.modified().map(|m| m.duration_since(UNIX_EPOCH)) {
         hash.update(age.unwrap_or_default().as_nanos().to_le_bytes());
     }
-    let key: String = hash.finalize()[..16]
+    Ok(hash.finalize()[..16]
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect();
+        .collect())
+}
+
+/// Returns a previously cached thumbnail if `path` has not changed.
+pub fn load_cached_thumbnail(path: &Path, cache: &Path, side: u32) -> Option<Thumb> {
+    let key = cache_key(path, side).ok()?;
+    load_cached_by_key(cache, &key)
+}
+
+fn load_cached_by_key(cache: &Path, key: &str) -> Option<Thumb> {
     let png = cache.join(format!("{key}.png"));
     let size = cache.join(format!("{key}.size"));
-    if let (Ok(image), Ok(text)) = (load(&png), std::fs::read_to_string(&size))
-        && let Some((w, h)) = text.split_once(' ')
-        && let (Ok(w), Ok(h)) = (w.parse(), h.parse())
-    {
-        return Ok(Thumb {
-            image,
-            source: (w, h),
-        });
+    let (Ok(image), Ok(text)) = (load(&png), std::fs::read_to_string(&size)) else {
+        return None;
+    };
+    let (w, h) = text.split_once(' ')?;
+    let (w, h) = (w.parse().ok()?, h.parse().ok()?);
+    Some(Thumb {
+        image,
+        source: (w, h),
+    })
+}
+
+/// Scales an already-decoded image file (such as an extracted video frame) and
+/// caches it under `source_path`'s key.
+pub fn import_thumbnail(
+    source_path: &Path,
+    frame_path: &Path,
+    cache: &Path,
+    side: u32,
+) -> Result<Thumb, String> {
+    let key = cache_key(source_path, side)?;
+    scale_and_cache(frame_path, cache, &key, side)
+}
+
+/// A small copy of a photo, kept in `cache` until the file changes.
+pub fn thumbnail(path: &Path, cache: &Path, side: u32) -> Result<Thumb, String> {
+    let key = cache_key(path, side)?;
+    if let Some(cached) = load_cached_by_key(cache, &key) {
+        return Ok(cached);
     }
-    let full = load(path).map_err(|e| e.to_string())?;
+    scale_and_cache(path, cache, &key, side)
+}
+
+fn scale_and_cache(image_path: &Path, cache: &Path, key: &str, side: u32) -> Result<Thumb, String> {
+    let full = load(image_path).map_err(|e| e.to_string())?;
     let source = full.dimensions();
     let small = placement(source, (side, side), Fit::Fit);
     let image = if source.0.max(source.1) <= side {
@@ -160,6 +193,8 @@ pub fn thumbnail(path: &Path, cache: &Path, side: u32) -> Result<Thumb, String> 
     } else {
         imageops::thumbnail(&full, small.w, small.h)
     };
+    let png = cache.join(format!("{key}.png"));
+    let size = cache.join(format!("{key}.size"));
     // A cache that cannot be written only costs speed.
     let _ = std::fs::create_dir_all(cache)
         .map_err(image::ImageError::IoError)
@@ -472,5 +507,28 @@ mod tests {
         let preview = thumbnail(&path, &cache, PREVIEW_SIDE).unwrap();
         assert_eq!(tile.image.dimensions(), (480, 240));
         assert_eq!(preview.image.dimensions(), (1280, 640));
+    }
+
+    #[test]
+    fn imported_thumbnail_caches_under_source_and_invalidates_on_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        let frame = dir.path().join("frame.png");
+        let cache = dir.path().join("cache");
+        std::fs::write(&video, "v1").unwrap();
+        solid(&frame, 960, 540, RED);
+
+        assert!(load_cached_thumbnail(&video, &cache, THUMB_SIDE).is_none());
+        let imported = import_thumbnail(&video, &frame, &cache, THUMB_SIDE).unwrap();
+        assert_eq!(imported.image.dimensions(), (480, 270));
+        assert_eq!(imported.source, (960, 540));
+
+        let cached = load_cached_thumbnail(&video, &cache, THUMB_SIDE).unwrap();
+        assert_eq!(cached.image.dimensions(), (480, 270));
+        assert_eq!(*cached.image.get_pixel(0, 0), RED);
+
+        // Changing the source file invalidates the cached entry.
+        std::fs::write(&video, "v2-longer").unwrap();
+        assert!(load_cached_thumbnail(&video, &cache, THUMB_SIDE).is_none());
     }
 }

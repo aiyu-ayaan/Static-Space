@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub const PHOTO_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "bmp", "gif"];
+pub const VIDEO_EXTENSIONS: [&str; 6] = ["mp4", "mkv", "webm", "mov", "m4v", "avi"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -15,13 +18,24 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Recognised photo or video extension, ignoring case.
+    pub fn from_extension(path: &Path) -> Option<Kind> {
+        let ext = path.extension()?;
+        if VIDEO_EXTENSIONS.iter().any(|v| ext.eq_ignore_ascii_case(v)) {
+            Some(Kind::Video)
+        } else if PHOTO_EXTENSIONS.iter().any(|p| ext.eq_ignore_ascii_case(p)) {
+            Some(Kind::Photo)
+        } else {
+            None
+        }
+    }
+
     /// Judged by the extension; anything unknown is treated as a photo.
     pub fn of(path: &Path) -> Kind {
-        const VIDEOS: [&str; 6] = ["mp4", "mkv", "webm", "mov", "m4v", "avi"];
-        let video = path
-            .extension()
-            .is_some_and(|found| VIDEOS.iter().any(|v| found.eq_ignore_ascii_case(v)));
-        if video { Kind::Video } else { Kind::Photo }
+        match Self::from_extension(path) {
+            Some(Kind::Video) => Kind::Video,
+            _ => Kind::Photo,
+        }
     }
 }
 
@@ -45,7 +59,7 @@ pub struct Assignment {
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
-    /// Photos the person added in the window. Kept first: TOML wants values before tables.
+    /// Photos and videos the person added in the window. Kept first: TOML wants values before tables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library: Vec<PathBuf>,
     /// One photo stretched over all monitors. Overrides `monitor` while set.
@@ -109,6 +123,16 @@ mod tests {
         assert_eq!(Kind::of(Path::new("/a/clip.webm")), Kind::Video);
         assert_eq!(Kind::of(Path::new("/a/photo.jpg")), Kind::Photo);
         assert_eq!(Kind::of(Path::new("/a/mp4")), Kind::Photo);
+        assert_eq!(
+            Kind::from_extension(Path::new("/a/clip.MKV")),
+            Some(Kind::Video)
+        );
+        assert_eq!(
+            Kind::from_extension(Path::new("/a/photo.WEBP")),
+            Some(Kind::Photo)
+        );
+        assert_eq!(Kind::from_extension(Path::new("/a/notes.txt")), None);
+        assert_eq!(Kind::from_extension(Path::new("/a/noext")), None);
     }
 
     #[test]

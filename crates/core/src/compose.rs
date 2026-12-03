@@ -1,9 +1,11 @@
 //! Stitches one photo per monitor into the image GNOME spans over all of them.
 
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
+use sha2::{Digest, Sha256};
 
 use crate::config::{Config, Fit, Kind};
 use crate::layout::{bounding_box, placement};
@@ -11,6 +13,7 @@ use crate::monitor::{Monitor, Rect};
 
 /// X11 cannot address a larger screen.
 const MAX_SIDE: u32 = 32_767;
+const THUMB_SIDE: u32 = 320;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
@@ -84,6 +87,52 @@ pub fn compose(slots: &[Slot]) -> Result<(RgbImage, Vec<Failure>), ComposeError>
 /// Checks a photo decodes before it replaces a working one.
 pub fn readable(path: &Path) -> Result<(), String> {
     load(path).map(drop).map_err(|e| e.to_string())
+}
+
+pub struct Thumb {
+    pub image: RgbImage,
+    /// Size of the original, after EXIF rotation.
+    pub source: (u32, u32),
+}
+
+/// A small copy of a photo, kept in `cache` until the file changes.
+pub fn thumbnail(path: &Path, cache: &Path) -> Result<Thumb, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let mut hash = Sha256::new();
+    hash.update(path.as_os_str().as_encoded_bytes());
+    hash.update(meta.len().to_le_bytes());
+    if let Ok(age) = meta.modified().map(|m| m.duration_since(UNIX_EPOCH)) {
+        hash.update(age.unwrap_or_default().as_nanos().to_le_bytes());
+    }
+    let key: String = hash.finalize()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let png = cache.join(format!("{key}.png"));
+    let size = cache.join(format!("{key}.size"));
+    if let (Ok(image), Ok(text)) = (load(&png), std::fs::read_to_string(&size))
+        && let Some((w, h)) = text.split_once(' ')
+        && let (Ok(w), Ok(h)) = (w.parse(), h.parse())
+    {
+        return Ok(Thumb {
+            image,
+            source: (w, h),
+        });
+    }
+    let full = load(path).map_err(|e| e.to_string())?;
+    let source = full.dimensions();
+    let small = placement(source, (THUMB_SIDE, THUMB_SIDE), Fit::Fit);
+    let image = if source.0.max(source.1) <= THUMB_SIDE {
+        full
+    } else {
+        imageops::thumbnail(&full, small.w, small.h)
+    };
+    // A cache that cannot be written only costs speed.
+    let _ = std::fs::create_dir_all(cache)
+        .map_err(image::ImageError::IoError)
+        .and_then(|()| image.save(&png))
+        .map(|()| std::fs::write(size, format!("{} {}", source.0, source.1)));
+    Ok(Thumb { image, source })
 }
 
 /// Decodes a photo and applies its EXIF rotation.
@@ -269,5 +318,39 @@ mod tests {
             .collect();
         assert_eq!(photos, [Some(("a".into(), Fit::Fit)), None, None]);
         assert_eq!(config.monitor.len(), 3);
+    }
+
+    #[test]
+    fn thumbnail_is_small_and_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.png");
+        let cache = dir.path().join("cache");
+        solid(&path, 1000, 500, RED);
+        let first = thumbnail(&path, &cache).unwrap();
+        assert_eq!(first.image.dimensions(), (320, 160));
+        assert_eq!(first.source, (1000, 500));
+        // Prove the second call reads the cache: change what is cached.
+        let cached = std::fs::read_dir(&cache)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|e| e == "png"))
+            .unwrap();
+        solid(&cached, 320, 160, BLUE);
+        let second = thumbnail(&path, &cache).unwrap();
+        assert_eq!(*second.image.get_pixel(0, 0), BLUE);
+        assert_eq!(second.source, (1000, 500));
+        // A changed file gets a new thumbnail.
+        solid(&path, 100, 100, RED);
+        assert_eq!(thumbnail(&path, &cache).unwrap().source, (100, 100));
+    }
+
+    #[test]
+    fn thumbnail_of_a_missing_or_corrupt_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let corrupt = dir.path().join("bad.png");
+        std::fs::write(&corrupt, "no").unwrap();
+        let cache = dir.path().join("cache");
+        assert!(thumbnail(&corrupt, &cache).is_err());
+        assert!(thumbnail(&dir.path().join("gone.png"), &cache).is_err());
     }
 }

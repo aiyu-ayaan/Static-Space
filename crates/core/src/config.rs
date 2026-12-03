@@ -34,6 +34,9 @@ pub struct Assignment {
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
+    /// Photos the person added in the window. Kept first: TOML wants values before tables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library: Vec<PathBuf>,
     #[serde(default)]
     pub monitor: BTreeMap<String, Assignment>,
 }
@@ -90,7 +93,10 @@ mod tests {
     fn config_round_trips() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub/config.toml");
-        let mut config = Config::default();
+        let mut config = Config {
+            library: vec!["/p/a b.jpg".into()],
+            ..Config::default()
+        };
         config.monitor.insert(
             "edid:abc".into(),
             Assignment {

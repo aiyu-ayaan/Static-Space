@@ -1,0 +1,53 @@
+# Static-Space
+
+Photo and video wallpaper app, per monitor, for Linux (GNOME X11) and Windows,
+written in Rust. The first priority is low RAM and VRAM. Licence: GPL-3.0-only.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Design and decisions | `development/docs/2026-12-03-static-space-design.md` |
+| Current implementation plan | `development/docs/2026-12-03-m0-m1-plan.md` |
+| Task list | `development/TODO.md` |
+| All other documentation | `development/docs/` |
+| Issues | `aiyu-ayaan/Static-Space`, tracked on Aiyu Dev Board (global CLAUDE.md) |
+
+## State
+
+Design approved. No code yet.
+
+## Architecture
+
+- `static-spaced`: small daemon, runs only while a monitor has video. Never loads GPU libraries.
+- `static-space-player`: one per video monitor, libmpv. Killed after a long pause to free RAM and VRAM.
+- `static-space`: Slint settings window and command line. Exits when closed.
+- Crates: `core` (no OS calls), `platform` (Linux and Windows), `daemon`, `ui`.
+
+## Rules
+
+- Photo-only setups must leave no process running.
+- Any feature that adds resident memory needs a measured number in `development/docs/`.
+- Label unmeasured figures as estimates.
+- No async runtime or polling timer of our own in the daemon.
+- Video wallpaper is always muted.
+- Windows behaviour is not "done" until checked on real Windows.
+
+## Build
+
+The repository is on an NTFS volume, so keep build output elsewhere:
+
+```sh
+export CARGO_TARGET_DIR="$HOME/.cache/cargo-target/static-space"
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo check --target x86_64-pc-windows-gnu
+```
+
+## Working on this repo
+
+- Update `development/TODO.md` and the matching issue when a task changes state.
+- Never commit secrets or personal files. The repository is public.
+- Testing wallpaper code changes the developer's desktop: record the current
+  GNOME background settings first and restore them afterwards.

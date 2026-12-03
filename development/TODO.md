@@ -8,12 +8,12 @@ Tick a box only when the change is made and its check has passed.
 
 ## M0 Workspace, licence, CI ([plan](docs/2026-12-03-m0-m1-plan.md)) - [#2](https://github.com/aiyu-ayaan/Static-Space/issues/2)
 
-- [ ] Cargo workspace, GPL-3.0 licence, `.gitignore`
+- [x] Cargo workspace, GPL-3.0 licence, `.gitignore`
 - [ ] CI on Linux and Windows runners passes
 
 ## M1 Photo per monitor ([plan](docs/2026-12-03-m0-m1-plan.md)) - [#3](https://github.com/aiyu-ayaan/Static-Space/issues/3)
 
-- [ ] Spike: `spanned` image on the three-monitor layout
+- [x] Spike: `spanned` image on the three-monitor layout
 - [ ] Config and monitor identity
 - [ ] Geometry and composition
 - [ ] Linux desktop and `static-space` commands

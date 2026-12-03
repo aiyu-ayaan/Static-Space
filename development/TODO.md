@@ -41,6 +41,8 @@ Photos first ([plan](docs/2026-12-03-m5-photos-ui-plan.md), [redesign](docs/2026
 
 - [x] Monitor map, library, fit and remove, by mouse and keyboard (checked on a virtual display)
 - [x] Apply to one monitor, all monitors, or span; system wallpaper shown on unset monitors
+- [x] Add whole folders (subfolders included); sharper monitor previews
+- [ ] A window left open does not notice changes made elsewhere
 - [ ] Debian package with every dependency, checked in a clean container
 - [ ] Developer has used the window on the real desktop
 

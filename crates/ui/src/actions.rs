@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use static_space_core::compose::{Slot, readable, slots};
+use static_space_core::compose::{Slot, readable, recognised, slots};
 use static_space_core::config::{Assignment, Config, Fit, Kind};
 use static_space_core::monitor::Monitor;
 use static_space_platform::Desktop;
@@ -16,7 +16,7 @@ pub fn add_to_library(config_path: &Path, files: &[PathBuf]) -> Result<(), Strin
     let mut refused = Vec::new();
     for file in files {
         let path = std::path::absolute(file).map_err(text)?;
-        match readable(&path) {
+        match recognised(&path) {
             Err(e) => refused.push(format!("{}: {e}", path.display())),
             Ok(()) if !config.library.contains(&path) => config.library.push(path),
             Ok(()) => {}
@@ -28,6 +28,33 @@ pub fn add_to_library(config_path: &Path, files: &[PathBuf]) -> Result<(), Strin
     } else {
         Err(format!("some files were not added\n{}", refused.join("\n")))
     }
+}
+
+/// Every photo in the folders and the folders below them. Videos and other
+/// files are left out; links to folders are not followed.
+pub fn photos_in(folders: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    const PHOTOS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "bmp", "gif"];
+    let mut found = Vec::new();
+    let mut waiting = folders.to_vec();
+    while let Some(folder) = waiting.pop() {
+        let entries =
+            std::fs::read_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(text)?;
+            let path = entry.path();
+            if entry.file_type().map_err(text)?.is_dir() {
+                waiting.push(path);
+            } else if path
+                .extension()
+                .is_some_and(|found| PHOTOS.iter().any(|p| found.eq_ignore_ascii_case(p)))
+                && path.is_file()
+            {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
 }
 
 /// The files `zenity` printed, one per line. Nothing when it was cancelled.
@@ -276,5 +303,22 @@ mod tests {
         set_span(&fake, &config, &file, Fit::Fill).unwrap();
         set(&fake, &config, "DP-0", &file, Fit::Center).unwrap();
         assert_eq!(load(&config).unwrap().monitor["edid:2"].fit, Fit::Fill);
+    }
+
+    #[test]
+    fn a_folder_gives_every_photo_in_it_and_below() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("New");
+        std::fs::create_dir(&nested).unwrap();
+        for name in ["b.png", "a.JPG", "clip.mp4", "notes.txt", "New/c.webp"] {
+            std::fs::write(dir.path().join(name), "x").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path(), nested.join("loop")).unwrap();
+        assert_eq!(
+            photos_in(&[dir.path().to_path_buf()]).unwrap(),
+            ["New/c.webp", "a.JPG", "b.png"].map(|n| dir.path().join(n))
+        );
+        assert!(photos_in(&[dir.path().join("gone")]).is_err());
     }
 }

@@ -21,6 +21,7 @@ static-space monitors
 static-space set DP-0 ~/Pictures/photo.jpg --fit fill   # fill|fit|stretch|center
 static-space set all ~/Pictures/photo.jpg               # same photo on every monitor
 static-space set span ~/Pictures/panorama.jpg           # one photo across all monitors
+# In the window, "+ Folder" adds every photo in a folder and its subfolders.
 static-space clear DP-0
 static-space apply
 ```

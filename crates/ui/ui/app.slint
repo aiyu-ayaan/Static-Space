@@ -233,6 +233,7 @@ export component App inherits Window {
     property <ScreenData> current: root.screens[root.selected];
 
     callback add-files();
+    callback add-folder();
     callback assign(int /* library index */);
     callback set-fit(int);
     callback remove();
@@ -405,7 +406,7 @@ export component App inherits Window {
                         vertical-alignment: center;
                     }
                     Muted {
-                        text: root.busy ? "Applying…" : root.library.length == 0 ? "" : root.library.length == 1 ? "1 photo" : root.library.length + " photos";
+                        text: root.busy ? "Working…" : root.library.length == 0 ? "" : root.library.length == 1 ? "1 photo" : root.library.length + " photos";
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
@@ -415,14 +416,19 @@ export component App inherits Window {
                     }
                     Segmented {
                         y: (parent.height - self.height) / 2;
-                        width: 300px;
+                        width: 270px;
                         what: "Apply to";
                         names: ["This monitor", "All monitors", "Span"];
                         chosen: root.target;
                         picked(index) => { root.target = index; }
                     }
                     PushButton {
-                        text: "+ Add files";
+                        text: "+ Folder";
+                        enabled: !root.picking;
+                        activated => { root.add-folder(); }
+                    }
+                    PushButton {
+                        text: "+ Files";
                         primary: true;
                         enabled: !root.picking;
                         activated => { root.add-files(); }
@@ -436,7 +442,7 @@ export component App inherits Window {
                     border-color: Theme.border;
                     Muted {
                         width: parent.width - 40px;
-                        text: "No photos yet. Add files, then pick one to use it.";
+                        text: "No photos yet. Add files or a folder, then pick one to use it.";
                         wrap: word-wrap;
                         horizontal-alignment: center;
                         vertical-alignment: center;

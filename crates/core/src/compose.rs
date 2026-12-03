@@ -13,7 +13,10 @@ use crate::monitor::{Monitor, Rect};
 
 /// X11 cannot address a larger screen.
 const MAX_SIDE: u32 = 32_767;
-const THUMB_SIDE: u32 = 480;
+/// Longest side of a library tile.
+pub const THUMB_SIDE: u32 = 480;
+/// Longest side of the picture drawn on a monitor in the window.
+pub const PREVIEW_SIDE: u32 = 1280;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
@@ -69,11 +72,17 @@ pub fn compose(slots: &[Slot]) -> Result<(RgbImage, Vec<Failure>), ComposeError>
     }
     let mut canvas = RgbImage::new(all.w, all.h);
     let mut failures = Vec::new();
+    // The last photo decoded: monitors sharing one pay for it once.
+    let mut last: Option<(&Path, RgbImage)> = None;
     for slot in slots {
         let Some((path, fit)) = &slot.photo else {
             continue;
         };
-        match load(path) {
+        let photo = match last.take() {
+            Some((previous, photo)) if previous == path => Ok(photo),
+            _ => load(path),
+        };
+        match photo {
             Ok(photo) => {
                 let x = i64::from(slot.rect.x) - i64::from(all.x);
                 let y = i64::from(slot.rect.y) - i64::from(all.y);
@@ -84,6 +93,7 @@ pub fn compose(slots: &[Slot]) -> Result<(RgbImage, Vec<Failure>), ComposeError>
                     (slot.rect.w, slot.rect.h),
                     *fit,
                 );
+                last = Some((path, photo));
             }
             Err(error) => failures.push(Failure {
                 path: path.clone(),
@@ -106,11 +116,11 @@ pub struct Thumb {
 }
 
 /// A small copy of a photo, kept in `cache` until the file changes.
-pub fn thumbnail(path: &Path, cache: &Path) -> Result<Thumb, String> {
+pub fn thumbnail(path: &Path, cache: &Path, side: u32) -> Result<Thumb, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     hash.update(path.as_os_str().as_encoded_bytes());
-    hash.update(THUMB_SIDE.to_le_bytes());
+    hash.update(side.to_le_bytes());
     hash.update(meta.len().to_le_bytes());
     if let Ok(age) = meta.modified().map(|m| m.duration_since(UNIX_EPOCH)) {
         hash.update(age.unwrap_or_default().as_nanos().to_le_bytes());
@@ -132,8 +142,8 @@ pub fn thumbnail(path: &Path, cache: &Path) -> Result<Thumb, String> {
     }
     let full = load(path).map_err(|e| e.to_string())?;
     let source = full.dimensions();
-    let small = placement(source, (THUMB_SIDE, THUMB_SIDE), Fit::Fit);
-    let image = if source.0.max(source.1) <= THUMB_SIDE {
+    let small = placement(source, (side, side), Fit::Fit);
+    let image = if source.0.max(source.1) <= side {
         full
     } else {
         imageops::thumbnail(&full, small.w, small.h)
@@ -144,6 +154,16 @@ pub fn thumbnail(path: &Path, cache: &Path) -> Result<Thumb, String> {
         .and_then(|()| image.save(&png))
         .map(|()| std::fs::write(size, format!("{} {}", source.0, source.1)));
     Ok(Thumb { image, source })
+}
+
+/// A cheap check that a file starts like a photo. `readable` decodes it all.
+pub fn recognised(path: &Path) -> Result<(), String> {
+    ImageReader::open(path)
+        .and_then(ImageReader::with_guessed_format)
+        .map_err(image::ImageError::IoError)
+        .and_then(ImageReader::into_dimensions)
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 /// Decodes a photo and applies its EXIF rotation.
@@ -339,7 +359,7 @@ mod tests {
         let path = dir.path().join("wide.png");
         let cache = dir.path().join("cache");
         solid(&path, 1000, 500, RED);
-        let first = thumbnail(&path, &cache).unwrap();
+        let first = thumbnail(&path, &cache, THUMB_SIDE).unwrap();
         assert_eq!(first.image.dimensions(), (480, 240));
         assert_eq!(first.source, (1000, 500));
         // Prove the second call reads the cache: change what is cached.
@@ -349,12 +369,15 @@ mod tests {
             .find(|p| p.extension().is_some_and(|e| e == "png"))
             .unwrap();
         solid(&cached, 480, 240, BLUE);
-        let second = thumbnail(&path, &cache).unwrap();
+        let second = thumbnail(&path, &cache, THUMB_SIDE).unwrap();
         assert_eq!(*second.image.get_pixel(0, 0), BLUE);
         assert_eq!(second.source, (1000, 500));
         // A changed file gets a new thumbnail.
         solid(&path, 100, 100, RED);
-        assert_eq!(thumbnail(&path, &cache).unwrap().source, (100, 100));
+        assert_eq!(
+            thumbnail(&path, &cache, THUMB_SIDE).unwrap().source,
+            (100, 100)
+        );
     }
 
     #[test]
@@ -363,8 +386,8 @@ mod tests {
         let corrupt = dir.path().join("bad.png");
         std::fs::write(&corrupt, "no").unwrap();
         let cache = dir.path().join("cache");
-        assert!(thumbnail(&corrupt, &cache).is_err());
-        assert!(thumbnail(&dir.path().join("gone.png"), &cache).is_err());
+        assert!(thumbnail(&corrupt, &cache, THUMB_SIDE).is_err());
+        assert!(thumbnail(&dir.path().join("gone.png"), &cache, THUMB_SIDE).is_err());
     }
 
     #[test]
@@ -390,5 +413,17 @@ mod tests {
         assert!(slots(&config, &[]).is_empty());
         config.span = None;
         assert_eq!(slots(&config, &monitors).len(), 2);
+    }
+
+    #[test]
+    fn a_preview_keeps_more_detail_than_a_library_tile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.png");
+        RgbImage::new(2000, 1000).save(&path).unwrap();
+        let cache = dir.path().join("cache");
+        let tile = thumbnail(&path, &cache, THUMB_SIDE).unwrap();
+        let preview = thumbnail(&path, &cache, PREVIEW_SIDE).unwrap();
+        assert_eq!(tile.image.dimensions(), (480, 240));
+        assert_eq!(preview.image.dimensions(), (1280, 640));
     }
 }

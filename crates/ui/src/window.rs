@@ -9,13 +9,13 @@ use std::thread;
 
 use image::RgbImage;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel, Weak};
-use static_space_core::compose::{Thumb, thumbnail};
+use static_space_core::compose::{PREVIEW_SIDE, THUMB_SIDE, Thumb, thumbnail};
 use static_space_core::config::{Config, Fit};
 use static_space_core::layout::placement;
 use static_space_platform::Desktop;
 
 use crate::actions::{
-    add_to_library, clear, connected, load, picked, set, set_all, set_span, text,
+    add_to_library, clear, connected, load, photos_in, picked, set, set_all, set_span, text,
 };
 use crate::view::{Screen, aspect, initial, screens};
 
@@ -42,7 +42,6 @@ struct Snapshot {
     aspect: f32,
     initial: usize,
     error: String,
-    after_pick: bool,
 }
 
 pub fn open() -> Result<(), String> {
@@ -112,17 +111,34 @@ pub fn open() -> Result<(), String> {
             }
         }
     });
-    app.on_add_files({
+    let pick = {
         let (jobs, weak, pending) = (jobs.clone(), app.as_weak(), pending.clone());
-        move || {
+        move |folders: bool| {
             let Some(app) = weak.upgrade() else { return };
             app.set_picking(true);
             pending.set(pending.get() + 1);
-            let jobs = jobs.clone();
+            let (jobs, weak) = (jobs.clone(), weak.clone());
             // Its own thread: the dialog stays open as long as the person likes.
-            thread::spawn(move || jobs.send(Job::Add(choose_files())));
+            thread::spawn(move || {
+                let chosen = choose(folders);
+                // A big folder takes a while: show that work has started.
+                let _ = weak.upgrade_in_event_loop(|app| {
+                    app.set_picking(false);
+                    app.set_busy(true);
+                });
+                let files = match chosen {
+                    Ok(found) if folders => photos_in(&found),
+                    other => other,
+                };
+                jobs.send(Job::Add(files))
+            });
         }
+    };
+    app.on_add_files({
+        let pick = pick.clone();
+        move || pick(false)
     });
+    app.on_add_folder(move || pick(true));
 
     // Snapshots arrive on the event loop thread, where the Rc state lives.
     let (results, outbox) = channel::<Snapshot>();
@@ -132,9 +148,6 @@ pub fn open() -> Result<(), String> {
             let Some(app) = weak.upgrade() else { return };
             while let Ok(snapshot) = outbox.try_recv() {
                 pending.set(pending.get() - 1_i32.min(pending.get()));
-                if snapshot.after_pick {
-                    app.set_picking(false);
-                }
                 app.set_busy(pending.get() > i32::from(app.get_picking()));
                 *library.borrow_mut() = snapshot.library.iter().map(|(p, _)| p.clone()).collect();
                 *paths.borrow_mut() = snapshot
@@ -157,6 +170,17 @@ pub fn open() -> Result<(), String> {
     result
 }
 
+/// Gives decode buffers back to the system; glibc would otherwise keep them.
+fn release_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            safe fn malloc_trim(pad: usize) -> i32;
+        }
+        malloc_trim(0);
+    }
+}
+
 fn work(
     inbox: &Receiver<Job>,
     results: &Sender<Snapshot>,
@@ -166,7 +190,6 @@ fn work(
 ) {
     let desktop = static_space_platform::desktop().map_err(text);
     for job in inbox {
-        let after_pick = matches!(job, Job::Add(_));
         let done = match (&desktop, job) {
             (_, Job::Quit) => break,
             (Err(e), _) => Err(e.clone()),
@@ -181,8 +204,8 @@ fn work(
         };
         let desktop = desktop.as_ref().ok().map(|d| d.as_ref());
         let mut snapshot = read(desktop, config_path, cache);
-        snapshot.after_pick = after_pick;
         if let Err(e) = done {
+            eprintln!("static-space: {e}");
             snapshot.error = e;
         }
         if results.send(snapshot).is_err() {
@@ -190,6 +213,7 @@ fn work(
         }
         // Fails only once the window is gone.
         let _ = app.upgrade_in_event_loop(|app| app.invoke_snapshot_ready());
+        release_memory();
     }
 }
 
@@ -215,19 +239,23 @@ fn read(desktop: Option<&dyn Desktop>, config_path: &Path, cache: &Path) -> Snap
                 let thumb = s
                     .backdrop
                     .as_ref()
-                    .and_then(|b| thumbnail(&b.path, cache).ok());
+                    .and_then(|b| thumbnail(&b.path, cache, PREVIEW_SIDE).ok());
                 (s, thumb)
             })
             .collect(),
         library: config
             .library
             .iter()
-            .map(|p| (p.clone(), thumbnail(p, cache).ok().map(|t| t.image)))
+            .map(|p| {
+                (
+                    p.clone(),
+                    thumbnail(p, cache, THUMB_SIDE).ok().map(|t| t.image),
+                )
+            })
             .collect(),
         aspect: aspect(&monitors),
         initial: initial(&monitors),
         error,
-        after_pick: false,
     }
 }
 
@@ -329,15 +357,18 @@ fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
-fn choose_files() -> Result<Vec<PathBuf>, String> {
-    let output = Command::new("zenity")
-        .args([
-            "--file-selection",
-            "--multiple",
-            "--separator=\n",
+fn choose(folders: bool) -> Result<Vec<PathBuf>, String> {
+    let kind: &[&str] = if folders {
+        &["--directory", "--title=Add folders"]
+    } else {
+        &[
             "--title=Add files",
             "--file-filter=Photos | *.jpg *.jpeg *.png *.webp *.bmp *.gif *.JPG *.JPEG *.PNG",
-        ])
+        ]
+    };
+    let output = Command::new("zenity")
+        .args(["--file-selection", "--multiple", "--separator=\n"])
+        .args(kind)
         .output()
         .map_err(|e| format!("cannot open the file dialog (zenity): {e}"))?;
     match output.status.code() {

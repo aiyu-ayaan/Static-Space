@@ -26,3 +26,16 @@ photos in the library, three monitors, single run, read 8 s after start from
 
 The FemtoVG renderer was not measured: `i-slint-renderer-femtovg` 1.19.1 was not
 available from the crate index.
+
+## Window with a large library (2026-12-03, release build, virtual display)
+
+52 photos, mostly 5120 x 2880, added as one folder. Memory is VmRSS / VmHWM.
+
+| Case | Result |
+|---|---|
+| Window, empty library | 27 MB |
+| Folder add, thumbnails built | filled within about 14 s; peak 248 MB; 49 MB afterwards |
+| Reopened with the library cached and a photo on 3 monitors | 61 MB, peak 69 MB |
+| `set all` with a 7999 x 5335 photo | 3.5 s (4.0 s before decoding it once), peak 443 MB, process exits |
+
+Library tiles are not virtualised, so memory grows with the number of photos.

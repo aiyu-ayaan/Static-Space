@@ -1,1 +1,78 @@
 //! Operating system calls: monitors and the desktop wallpaper.
+
+use std::path::{Path, PathBuf};
+
+use directories::ProjectDirs;
+use static_space_core::compose::{ComposeError, Failure, Slot};
+use static_space_core::monitor::Monitor;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(not(target_os = "linux"))]
+mod windows;
+
+#[derive(Debug, thiserror::Error)]
+pub enum PlatformError {
+    #[error("{0} is not supported yet")]
+    Unsupported(&'static str),
+    #[error("cannot read the monitors: {0}")]
+    Monitors(String),
+    #[error("cannot set the wallpaper: {0}")]
+    Desktop(String),
+    #[error("no home directory")]
+    NoHome,
+    #[error(transparent)]
+    Compose(#[from] ComposeError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+pub trait Desktop {
+    fn monitors(&self) -> Result<Vec<Monitor>, PlatformError>;
+    /// If every photo fails, the desktop is left untouched.
+    fn set_photos(&self, slots: &[Slot]) -> Result<Vec<Failure>, PlatformError>;
+    /// Runs `static-space apply` at every login.
+    fn run_at_login(&self) -> Result<(), PlatformError>;
+}
+
+pub fn desktop() -> Result<Box<dyn Desktop>, PlatformError> {
+    #[cfg(target_os = "linux")]
+    return Ok(Box::new(linux::Gnome));
+    #[cfg(not(target_os = "linux"))]
+    windows::desktop()
+}
+
+pub fn config_path() -> Result<PathBuf, PlatformError> {
+    Ok(dirs()?.config_dir().join("config.toml"))
+}
+
+fn dirs() -> Result<ProjectDirs, PlatformError> {
+    ProjectDirs::from("", "", "static-space").ok_or(PlatformError::NoHome)
+}
+
+/// A `file://` URI with everything but unreserved bytes and `/` escaped.
+pub fn file_uri(path: &Path) -> String {
+    let mut uri = String::from("file://");
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            uri.push(byte.into());
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_uri_escapes() {
+        assert_eq!(
+            file_uri(Path::new("/a b/#1%.png")),
+            "file:///a%20b/%231%25.png"
+        );
+        assert_eq!(file_uri(Path::new("/é")), "file:///%C3%A9");
+    }
+}

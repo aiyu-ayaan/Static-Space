@@ -450,6 +450,7 @@ version = "0.1.0"
 dependencies = [
  "static-space-core",
  "static-space-platform",
+ "tempfile",
 ]
 
 [[package]]
@@ -469,7 +470,9 @@ name = "static-space-platform"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "image",
  "static-space-core",
+ "tempfile",
  "thiserror",
  "x11rb",
 ]

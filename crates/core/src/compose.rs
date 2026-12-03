@@ -81,6 +81,11 @@ pub fn compose(slots: &[Slot]) -> Result<(RgbImage, Vec<Failure>), ComposeError>
     Ok((canvas, failures))
 }
 
+/// Checks a photo decodes before it replaces a working one.
+pub fn readable(path: &Path) -> Result<(), String> {
+    load(path).map(drop).map_err(|e| e.to_string())
+}
+
 /// Decodes a photo and applies its EXIF rotation.
 fn load(path: &Path) -> image::ImageResult<RgbImage> {
     let mut decoder = ImageReader::open(path)?

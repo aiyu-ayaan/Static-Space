@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/platform", "crates/ui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/aiyu-ayaan/Static-Space"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

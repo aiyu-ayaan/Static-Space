@@ -1,0 +1,10 @@
+[package]
+name = "static-space"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+static-space-core = { version = "0.1.0", path = "../core" }
+static-space-platform = { version = "0.1.0", path = "../platform" }

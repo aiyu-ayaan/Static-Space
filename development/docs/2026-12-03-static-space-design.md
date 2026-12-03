@@ -163,16 +163,8 @@ wallpaper. Everything else stays quiet so that the wallpapers supply the colour.
 - Empty library: one sentence and an **Add files** button.
 - Library thumbnails are small cached images. No video previews in the grid.
 
-Tokens (dark and light follow the system):
-
-| Role | Dark | Light |
-|---|---|---|
-| Background | `#1E1F22` | `#F4F5F7` |
-| Surface | `#2A2C30` | `#FFFFFF` |
-| Text | `#F1F2F4` | `#1A1C1F` |
-| Muted text | `#A9ADB5` | `#565B64` |
-| Selection and focus | `#F2A93B` | `#8A5300` |
-| Error | `#FF8A80` | `#B3261E` |
+Colour tokens (dark and light follow the system): see
+[the redesign](2026-12-03-ui-redesign.md).
 
 Contrast must be checked to 4.5:1 for text and 3:1 for focus rings when built.
 Type is the system UI font, which avoids shipping a font. Icons are one outline

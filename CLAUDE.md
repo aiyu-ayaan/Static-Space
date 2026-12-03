@@ -8,7 +8,7 @@ written in Rust. The first priority is low RAM and VRAM. Licence: GPL-3.0-only.
 | What | Where |
 |---|---|
 | Design and decisions | `development/docs/2026-12-03-static-space-design.md` |
-| Current implementation plan | `development/docs/2026-12-03-m0-m1-plan.md` |
+| Current implementation plan | `development/docs/2026-12-03-m5-photos-ui-plan.md` |
 | Task list | `development/TODO.md` |
 | All other documentation | `development/docs/` |
 | Issues | `aiyu-ayaan/Static-Space`, tracked on Aiyu Dev Board (global CLAUDE.md) |

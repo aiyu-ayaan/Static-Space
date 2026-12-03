@@ -2,20 +2,23 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use image::RgbImage;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel, Weak};
-use static_space_core::compose::{PREVIEW_SIDE, THUMB_SIDE, Thumb, thumbnail};
-use static_space_core::config::{Config, Fit};
+use static_space_core::compose::{
+    PREVIEW_SIDE, THUMB_SIDE, Thumb, cache_key, import_thumbnail, load_cached_thumbnail, thumbnail,
+};
+use static_space_core::config::{Assignment, Config, Fit, Kind};
 use static_space_core::layout::placement;
 use static_space_platform::Desktop;
 
 use crate::actions::{
-    add_to_library, clear, connected, load, photos_in, picked, set, set_all, set_span, text,
+    add_to_library, clear, connected, load, media_in, picked, set, set_all, set_span, text,
+    video_readable,
 };
 use crate::view::{Screen, aspect, initial, screens};
 
@@ -35,10 +38,17 @@ enum Job {
     Quit,
 }
 
+struct LibraryEntry {
+    path: PathBuf,
+    kind: Kind,
+    readable: bool,
+    thumb: Option<RgbImage>,
+}
+
 /// Everything the window shows, in a form that can cross threads.
 struct Snapshot {
     screens: Vec<(Screen, Option<Thumb>)>,
-    library: Vec<(PathBuf, Option<RgbImage>)>,
+    library: Vec<LibraryEntry>,
     aspect: f32,
     initial: usize,
     error: String,
@@ -64,8 +74,8 @@ pub fn open() -> Result<(), String> {
         }
     };
     let library: Shared<Vec<PathBuf>> = Rc::default();
-    // The photo behind each screen, in the same order.
-    let paths: Shared<Vec<Option<(PathBuf, Fit)>>> = Rc::default();
+    // The wallpaper behind each screen, in the same order.
+    let paths: Shared<Vec<Option<Assignment>>> = Rc::default();
 
     app.on_assign({
         let (send, library, weak) = (send.clone(), library.clone(), app.as_weak());
@@ -74,8 +84,12 @@ pub fn open() -> Result<(), String> {
             let screen = app.get_screens().row_data(app.get_selected() as usize);
             let file = library.borrow().get(index as usize).cloned();
             if let (Some(screen), Some(file)) = (screen, file) {
+                let target = app.get_target();
+                if target == 2 && Kind::of(&file) == Kind::Video {
+                    return;
+                }
                 let fit = FITS[screen.fit as usize % FITS.len()];
-                send(match app.get_target() {
+                send(match target {
                     1 => Job::SetAll(file, fit),
                     2 => Job::Span(file, fit),
                     _ => Job::Set(screen.connector.into(), file, fit),
@@ -89,14 +103,14 @@ pub fn open() -> Result<(), String> {
             let Some(app) = weak.upgrade() else { return };
             let index = app.get_selected() as usize;
             let screen = app.get_screens().row_data(index);
-            let photo = paths.borrow().get(index).cloned().flatten();
-            if let (Some(screen), Some((file, old))) = (screen, photo) {
+            let wallpaper = paths.borrow().get(index).cloned().flatten();
+            if let (Some(screen), Some(wallpaper)) = (screen, wallpaper) {
                 let fit = FITS[fit as usize % FITS.len()];
-                if fit != old {
+                if fit != wallpaper.fit {
                     send(if screen.spanned {
-                        Job::Span(file, fit)
+                        Job::Span(wallpaper.path, fit)
                     } else {
-                        Job::Set(screen.connector.into(), file, fit)
+                        Job::Set(screen.connector.into(), wallpaper.path, fit)
                     });
                 }
             }
@@ -127,7 +141,7 @@ pub fn open() -> Result<(), String> {
                     app.set_busy(true);
                 });
                 let files = match chosen {
-                    Ok(found) if folders => photos_in(&found),
+                    Ok(found) if folders => media_in(&found),
                     other => other,
                 };
                 jobs.send(Job::Add(files))
@@ -149,11 +163,11 @@ pub fn open() -> Result<(), String> {
             while let Ok(snapshot) = outbox.try_recv() {
                 pending.set(pending.get() - 1_i32.min(pending.get()));
                 app.set_busy(pending.get() > i32::from(app.get_picking()));
-                *library.borrow_mut() = snapshot.library.iter().map(|(p, _)| p.clone()).collect();
+                *library.borrow_mut() = snapshot.library.iter().map(|e| e.path.clone()).collect();
                 *paths.borrow_mut() = snapshot
                     .screens
                     .iter()
-                    .map(|(s, _)| s.photo.clone())
+                    .map(|(s, _)| s.wallpaper.clone())
                     .collect();
                 show(&app, snapshot);
             }
@@ -239,7 +253,7 @@ fn read(desktop: Option<&dyn Desktop>, config_path: &Path, cache: &Path) -> Snap
                 let thumb = s
                     .backdrop
                     .as_ref()
-                    .and_then(|b| thumbnail(&b.path, cache, PREVIEW_SIDE).ok());
+                    .and_then(|b| media_thumbnail(&b.path, b.kind, cache, PREVIEW_SIDE));
                 (s, thumb)
             })
             .collect(),
@@ -247,16 +261,97 @@ fn read(desktop: Option<&dyn Desktop>, config_path: &Path, cache: &Path) -> Snap
             .library
             .iter()
             .map(|p| {
-                (
-                    p.clone(),
-                    thumbnail(p, cache, THUMB_SIDE).ok().map(|t| t.image),
-                )
+                let kind = Kind::of(p);
+                match kind {
+                    Kind::Photo => {
+                        let thumb = thumbnail(p, cache, THUMB_SIDE).ok().map(|t| t.image);
+                        LibraryEntry {
+                            path: p.clone(),
+                            kind,
+                            readable: thumb.is_some(),
+                            thumb,
+                        }
+                    }
+                    Kind::Video => {
+                        let readable = video_readable(p).is_ok();
+                        let thumb = if readable {
+                            video_thumbnail(p, cache, THUMB_SIDE).map(|t| t.image)
+                        } else {
+                            None
+                        };
+                        LibraryEntry {
+                            path: p.clone(),
+                            kind,
+                            readable,
+                            thumb,
+                        }
+                    }
+                }
             })
             .collect(),
         aspect: aspect(&monitors),
         initial: initial(&monitors),
         error,
     }
+}
+
+fn media_thumbnail(path: &Path, kind: Kind, cache: &Path, side: u32) -> Option<Thumb> {
+    match kind {
+        Kind::Photo => thumbnail(path, cache, side).ok(),
+        Kind::Video => video_thumbnail(path, cache, side),
+    }
+}
+
+/// Extracts one preview frame from a video and caches it beside photo thumbnails.
+/// Returns `None` if no thumbnailer is installed or the clip cannot be decoded;
+/// the UI still allows selecting the video with a lightweight placeholder.
+fn video_thumbnail(path: &Path, cache: &Path, side: u32) -> Option<Thumb> {
+    if let Some(cached) = load_cached_thumbnail(path, cache, side) {
+        return Some(cached);
+    }
+    video_readable(path).ok()?;
+    let key = cache_key(path, side).ok()?;
+    let _ = std::fs::create_dir_all(cache);
+    let temp = cache.join(format!("{key}.tmp.png"));
+    let extracted = extract_video_frame(path, &temp, side);
+    let thumb = if extracted {
+        import_thumbnail(path, &temp, cache, side).ok()
+    } else {
+        None
+    };
+    let _ = std::fs::remove_file(&temp);
+    thumb
+}
+
+fn extract_video_frame(video: &Path, out: &Path, side: u32) -> bool {
+    let side_arg = side.to_string();
+    if Command::new("ffmpegthumbnailer")
+        .arg("-i")
+        .arg(video)
+        .arg("-o")
+        .arg(out)
+        .args(["-s", &side_arg, "-q", "8"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+        && out.is_file()
+    {
+        return true;
+    }
+    let scale = format!("scale={side}:{side}:force_original_aspect_ratio=decrease");
+    Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-y", "-i"])
+        .arg(video)
+        .args(["-frames:v", "1", "-vf", &scale])
+        .arg(out)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+        && out.is_file()
 }
 
 fn show(app: &App, snapshot: Snapshot) {
@@ -274,11 +369,13 @@ fn show(app: &App, snapshot: Snapshot) {
     let library: Vec<Item> = snapshot
         .library
         .into_iter()
-        .map(|(path, thumb)| Item {
-            name: file_name(&path).into(),
-            path: path.to_string_lossy().into_owned().into(),
-            readable: thumb.is_some(),
-            thumb: thumb.map(|t| picture(&t)).unwrap_or_default(),
+        .map(|entry| Item {
+            name: file_name(&entry.path).into(),
+            path: entry.path.to_string_lossy().into_owned().into(),
+            is_video: entry.kind == Kind::Video,
+            readable: entry.readable,
+            has_thumb: entry.thumb.is_some(),
+            thumb: entry.thumb.map(|t| picture(&t)).unwrap_or_default(),
         })
         .collect();
     app.set_aspect(snapshot.aspect);
@@ -301,7 +398,7 @@ fn refresh<T: Clone + 'static>(old: ModelRc<T>, rows: Vec<T>) -> ModelRc<T> {
 }
 
 fn screen_data(s: Screen, thumb: Option<Thumb>) -> ScreenData {
-    let fit = s.photo.as_ref().map_or(Fit::default(), |(_, fit)| *fit);
+    let fit = s.wallpaper.as_ref().map_or(Fit::default(), |w| w.fit);
     let mut data = ScreenData {
         connector: s.connector.into(),
         primary: s.primary,
@@ -312,19 +409,20 @@ fn screen_data(s: Screen, thumb: Option<Thumb>) -> ScreenData {
         resolution: format!("{} × {}", s.size.0, s.size.1).into(),
         status: s.status.into(),
         file: s
-            .photo
+            .wallpaper
             .as_ref()
-            .map(|(p, _)| file_name(p))
+            .map(|w| file_name(&w.path))
             .unwrap_or_default()
             .into(),
         path: s
-            .photo
+            .wallpaper
             .as_ref()
-            .map(|(p, _)| p.to_string_lossy().into_owned())
+            .map(|w| w.path.to_string_lossy().into_owned())
             .unwrap_or_default()
             .into(),
         fit: FITS.iter().position(|f| *f == fit).unwrap_or(0) as i32,
-        has_photo: s.photo.is_some(),
+        has_wallpaper: s.wallpaper.is_some(),
+        is_video: s.wallpaper.as_ref().is_some_and(|w| w.kind == Kind::Video),
         spanned: s.spanned,
         ..ScreenData::default()
     };
@@ -363,7 +461,9 @@ fn choose(folders: bool) -> Result<Vec<PathBuf>, String> {
     } else {
         &[
             "--title=Add files",
-            "--file-filter=Photos | *.jpg *.jpeg *.png *.webp *.bmp *.gif *.JPG *.JPEG *.PNG",
+            "--file-filter=Photos & videos | *.jpg *.jpeg *.png *.webp *.bmp *.gif *.JPG *.JPEG *.PNG *.WEBP *.BMP *.GIF *.mp4 *.mkv *.webm *.mov *.m4v *.avi *.MP4 *.MKV *.WEBM *.MOV *.M4V *.AVI",
+            "--file-filter=Photos | *.jpg *.jpeg *.png *.webp *.bmp *.gif *.JPG *.JPEG *.PNG *.WEBP *.BMP *.GIF",
+            "--file-filter=Videos | *.mp4 *.mkv *.webm *.mov *.m4v *.avi *.MP4 *.MKV *.WEBM *.MOV *.M4V *.AVI",
         ]
     };
     let output = Command::new("zenity")
@@ -380,7 +480,10 @@ fn choose(folders: bool) -> Result<Vec<PathBuf>, String> {
 
 #[cfg(test)]
 mod tests {
+    use static_space_core::monitor::Rect;
+
     use super::*;
+    use crate::view::Backdrop;
 
     #[test]
     fn refresh_keeps_the_model_while_the_row_count_holds() {
@@ -391,5 +494,67 @@ mod tests {
         let grown = refresh(first.clone(), vec![5, 6, 7]);
         assert!(grown != first);
         assert_eq!(grown.row_count(), 3);
+    }
+
+    #[test]
+    fn screen_data_exposes_video_assignment_and_preview() {
+        let path = PathBuf::from("/clips/ocean.mp4");
+        let screen = Screen {
+            connector: "DP-0".into(),
+            primary: true,
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+            size: (1920, 1080),
+            wallpaper: Some(Assignment {
+                kind: Kind::Video,
+                path: path.clone(),
+                fit: Fit::Stretch,
+            }),
+            status: "Video".into(),
+            spanned: false,
+            backdrop: Some(Backdrop {
+                kind: Kind::Video,
+                path: path.clone(),
+                fit: Fit::Stretch,
+                area: Rect {
+                    x: 0,
+                    y: 0,
+                    w: 1920,
+                    h: 1080,
+                },
+            }),
+        };
+        let without_thumb = screen_data(screen.clone(), None);
+        assert!(without_thumb.has_wallpaper);
+        assert!(without_thumb.is_video);
+        assert!(!without_thumb.has_preview);
+        assert_eq!(without_thumb.file.as_str(), "ocean.mp4");
+        assert_eq!(without_thumb.path.as_str(), "/clips/ocean.mp4");
+        assert_eq!(without_thumb.fit, 2);
+
+        let thumb = Thumb {
+            image: RgbImage::new(16, 9),
+            source: (16, 9),
+        };
+        let with_thumb = screen_data(screen, Some(thumb));
+        assert!(with_thumb.has_preview);
+        assert!(with_thumb.is_video);
+        assert_eq!((with_thumb.pw, with_thumb.ph), (1.0, 1.0));
+    }
+
+    #[test]
+    fn video_thumbnail_cleans_up_temp_file_on_unreadable_stub() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake_video = dir.path().join("stub.mp4");
+        let cache = dir.path().join("cache");
+        std::fs::write(&fake_video, "not real video bytes").unwrap();
+        assert!(video_thumbnail(&fake_video, &cache, THUMB_SIDE).is_none());
+        let leftovers: Vec<_> = std::fs::read_dir(&cache)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert!(leftovers.is_empty(), "leftovers: {leftovers:?}");
     }
 }

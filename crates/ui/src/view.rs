@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use static_space_core::config::{Config, Fit, Kind};
+use static_space_core::config::{Assignment, Config, Fit, Kind};
 use static_space_core::layout::bounding_box;
 use static_space_core::monitor::{Monitor, Rect};
 use static_space_platform::Current;
@@ -17,15 +17,16 @@ pub struct Screen {
     pub w: f32,
     pub h: f32,
     pub size: (u32, u32),
-    pub photo: Option<(PathBuf, Fit)>,
+    pub wallpaper: Option<Assignment>,
     pub status: String,
     pub spanned: bool,
-    /// The picture to draw on the monitor.
+    /// The picture or video frame to draw on the monitor.
     pub backdrop: Option<Backdrop>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Backdrop {
+    pub kind: Kind,
     pub path: PathBuf,
     pub fit: Fit,
     /// Where the picture is fitted, relative to the monitor's top left corner.
@@ -41,16 +42,23 @@ pub fn screens(config: &Config, monitors: &[Monitor], system: Option<&Current>) 
         .iter()
         .map(|m| {
             let span = config.span.as_ref().filter(|a| a.kind == Kind::Photo);
-            let (photo, mut status) = match span.or_else(|| config.monitor.get(&m.id)) {
-                None => (None, "No wallpaper"),
-                Some(a) if a.kind == Kind::Video => (None, "Video"),
+            let (wallpaper, status) = match span.or_else(|| config.monitor.get(&m.id)) {
+                None => (
+                    None,
+                    if system.is_some() {
+                        "System wallpaper"
+                    } else {
+                        "No wallpaper"
+                    },
+                ),
                 Some(a) => {
-                    let status = match (a.path.is_file(), span) {
-                        (false, _) => "File is missing",
-                        (true, Some(_)) => "Spanned across all monitors",
-                        (true, None) => "Photo",
+                    let status = match (a.path.is_file(), span, a.kind) {
+                        (false, _, _) => "File is missing",
+                        (true, Some(_), _) => "Spanned across all monitors",
+                        (true, None, Kind::Video) => "Video",
+                        (true, None, Kind::Photo) => "Photo",
                     };
-                    (Some((a.path.clone(), a.fit)), status)
+                    (Some(a.clone()), status)
                 }
             };
             let own_area = Rect {
@@ -64,10 +72,11 @@ pub fn screens(config: &Config, monitors: &[Monitor], system: Option<&Current>) 
                 y: all.y - m.rect.y,
                 ..all
             };
-            let backdrop = match (&photo, system) {
-                (Some((path, fit)), _) => Some(Backdrop {
-                    path: path.clone(),
-                    fit: *fit,
+            let backdrop = match (&wallpaper, system) {
+                (Some(a), _) => Some(Backdrop {
+                    kind: a.kind,
+                    path: a.path.clone(),
+                    fit: a.fit,
                     area: if span.is_some() {
                         whole_layout
                     } else {
@@ -75,15 +84,13 @@ pub fn screens(config: &Config, monitors: &[Monitor], system: Option<&Current>) 
                     },
                 }),
                 (None, Some(os)) => Some(Backdrop {
+                    kind: Kind::Photo,
                     path: os.path.clone(),
                     fit: os.fit,
                     area: if os.spanned { whole_layout } else { own_area },
                 }),
                 (None, None) => None,
             };
-            if system.is_some() && status == "No wallpaper" {
-                status = "System wallpaper";
-            }
             Screen {
                 spanned: span.is_some(),
                 backdrop,
@@ -94,7 +101,7 @@ pub fn screens(config: &Config, monitors: &[Monitor], system: Option<&Current>) 
                 w: m.rect.w as f32 / all.w.max(1) as f32,
                 h: m.rect.h as f32 / all.h.max(1) as f32,
                 size: (m.rect.w, m.rect.h),
-                photo,
+                wallpaper,
                 status: status.into(),
             }
         })
@@ -158,27 +165,65 @@ mod tests {
     fn status_is_in_words() {
         let dir = tempfile::tempdir().unwrap();
         let there = dir.path().join("p.png");
+        let clip = dir.path().join("v.mp4");
         std::fs::write(&there, "x").unwrap();
-        let monitors = ["a", "b", "c", "d"].map(|n| monitor(n, 0, 1, 1, false));
+        std::fs::write(&clip, "x").unwrap();
+        let monitors = ["a", "b", "c", "d", "e"].map(|n| monitor(n, 0, 1, 1, false));
         let mut config = Config::default();
         assigned(&mut config, "id-a", Kind::Photo, there.clone());
         assigned(&mut config, "id-b", Kind::Photo, dir.path().join("gone"));
-        assigned(&mut config, "id-c", Kind::Video, there.clone());
+        assigned(&mut config, "id-c", Kind::Video, clip.clone());
+        assigned(
+            &mut config,
+            "id-d",
+            Kind::Video,
+            dir.path().join("gone.mp4"),
+        );
         let got = screens(&config, &monitors, None);
         let words: Vec<_> = got.iter().map(|s| s.status.as_str()).collect();
-        assert_eq!(words, ["Photo", "File is missing", "Video", "No wallpaper"]);
-        assert_eq!(got[0].photo, Some((there, Fit::Fit)));
-        assert_eq!(got[2].photo, None);
+        assert_eq!(
+            words,
+            [
+                "Photo",
+                "File is missing",
+                "Video",
+                "File is missing",
+                "No wallpaper"
+            ]
+        );
+        assert_eq!(
+            got[0].wallpaper,
+            Some(Assignment {
+                kind: Kind::Photo,
+                path: there,
+                fit: Fit::Fit,
+            })
+        );
+        assert_eq!(
+            got[2].wallpaper,
+            Some(Assignment {
+                kind: Kind::Video,
+                path: clip.clone(),
+                fit: Fit::Fit,
+            })
+        );
+        assert_eq!(got[2].backdrop.as_ref().unwrap().kind, Kind::Video);
+        assert_eq!(got[2].backdrop.as_ref().unwrap().path, clip);
     }
 
     #[test]
-    fn monitors_without_a_photo_show_the_system_wallpaper() {
+    fn monitors_without_a_wallpaper_show_the_system_wallpaper_but_videos_do_not() {
         let monitors = [
             monitor("A", 0, 100, 200, false),
             monitor("B", 100, 300, 100, true),
+            monitor("C", 400, 100, 100, false),
         ];
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("loop.mp4");
+        std::fs::write(&clip, "x").unwrap();
         let mut config = Config::default();
         assigned(&mut config, "id-B", Kind::Photo, "/own.png".into());
+        assigned(&mut config, "id-C", Kind::Video, clip.clone());
         let mut system = Current {
             path: "/os.png".into(),
             fit: Fit::Fill,
@@ -186,26 +231,32 @@ mod tests {
         };
         let got = screens(&config, &monitors, Some(&system));
         assert_eq!(got[0].status, "System wallpaper");
-        assert_eq!(got[0].photo, None);
+        assert_eq!(got[0].wallpaper, None);
         let area = |x, w, h| Rect { x, y: 0, w, h };
         let os = got[0].backdrop.clone().unwrap();
         assert_eq!(
-            (os.path.as_path(), os.area),
-            ("/os.png".as_ref(), area(0, 400, 200))
+            (os.kind, os.path.as_path(), os.area),
+            (Kind::Photo, "/os.png".as_ref(), area(0, 500, 200))
         );
         let own = got[1].backdrop.clone().unwrap();
         assert_eq!(
-            (own.path.as_path(), own.area),
-            ("/own.png".as_ref(), area(0, 300, 100))
+            (own.kind, own.path.as_path(), own.area),
+            (Kind::Photo, "/own.png".as_ref(), area(0, 300, 100))
+        );
+        let vid = got[2].backdrop.clone().unwrap();
+        assert_eq!(got[2].status, "Video");
+        assert_eq!(
+            (vid.kind, vid.path.as_path(), vid.area),
+            (Kind::Video, clip.as_path(), area(0, 100, 100))
         );
         // Spanned: the second monitor looks at the same picture from further right.
-        let both = screens(&Config::default(), &monitors, Some(&system));
+        let both = screens(&Config::default(), &monitors[..2], Some(&system));
         assert_eq!(both[1].backdrop.clone().unwrap().area, area(-100, 400, 200));
         system.spanned = false;
-        let each = screens(&Config::default(), &monitors, Some(&system));
+        let each = screens(&Config::default(), &monitors[..2], Some(&system));
         assert_eq!(each[1].backdrop.clone().unwrap().area, area(0, 300, 100));
         assert_eq!(
-            screens(&Config::default(), &monitors, None)[0].backdrop,
+            screens(&Config::default(), &monitors[..2], None)[0].backdrop,
             None
         );
     }
@@ -220,7 +271,7 @@ mod tests {
         let path = dir.path().join("wide.png");
         std::fs::write(&path, "x").unwrap();
         let mut config = Config::default();
-        assigned(&mut config, "id-A", Kind::Photo, "/own.png".into());
+        assigned(&mut config, "id-A", Kind::Video, "/own.mp4".into());
         config.span = Some(Assignment {
             kind: Kind::Photo,
             path: path.clone(),
@@ -230,7 +281,14 @@ mod tests {
         for screen in &got {
             assert_eq!(screen.status, "Spanned across all monitors");
             assert!(screen.spanned);
-            assert_eq!(screen.photo, Some((path.clone(), Fit::Fill)));
+            assert_eq!(
+                screen.wallpaper,
+                Some(Assignment {
+                    kind: Kind::Photo,
+                    path: path.clone(),
+                    fit: Fit::Fill,
+                })
+            );
         }
         let area = got[1].backdrop.clone().unwrap().area;
         assert_eq!((area.x, area.w, area.h), (-100, 400, 200));

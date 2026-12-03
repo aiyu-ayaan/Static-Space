@@ -7,7 +7,19 @@ use static_space_core::config::{Assignment, Config, Fit, Kind};
 use static_space_core::monitor::Monitor;
 use static_space_platform::Desktop;
 
-/// Adds the readable files; the others are named in the error.
+/// Checks a video file opens and is non-empty; the player does the full decode.
+pub fn video_readable(path: &Path) -> Result<(), String> {
+    std::fs::File::open(path)
+        .and_then(|f| f.metadata())
+        .map_err(|e| e.to_string())
+        .and_then(|m| {
+            (m.is_file() && m.len() > 0)
+                .then_some(())
+                .ok_or_else(|| "not a video file".into())
+        })
+}
+
+/// Adds the readable photos and videos; the others are named in the error.
 pub fn add_to_library(config_path: &Path, files: &[PathBuf]) -> Result<(), String> {
     if files.is_empty() {
         return Ok(());
@@ -16,7 +28,11 @@ pub fn add_to_library(config_path: &Path, files: &[PathBuf]) -> Result<(), Strin
     let mut refused = Vec::new();
     for file in files {
         let path = std::path::absolute(file).map_err(text)?;
-        match recognised(&path) {
+        let check = match Kind::of(&path) {
+            Kind::Photo => recognised(&path),
+            Kind::Video => video_readable(&path),
+        };
+        match check {
             Err(e) => refused.push(format!("{}: {e}", path.display())),
             Ok(()) if !config.library.contains(&path) => config.library.push(path),
             Ok(()) => {}
@@ -30,10 +46,9 @@ pub fn add_to_library(config_path: &Path, files: &[PathBuf]) -> Result<(), Strin
     }
 }
 
-/// Every photo in the folders and the folders below them. Videos and other
-/// files are left out; links to folders are not followed.
-pub fn photos_in(folders: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
-    const PHOTOS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "bmp", "gif"];
+/// Every photo or video in the folders and the folders below them. Other files
+/// are left out; links to folders are not followed.
+pub fn media_in(folders: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let mut found = Vec::new();
     let mut waiting = folders.to_vec();
     while let Some(folder) = waiting.pop() {
@@ -44,11 +59,7 @@ pub fn photos_in(folders: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
             let path = entry.path();
             if entry.file_type().map_err(text)?.is_dir() {
                 waiting.push(path);
-            } else if path
-                .extension()
-                .is_some_and(|found| PHOTOS.iter().any(|p| found.eq_ignore_ascii_case(p)))
-                && path.is_file()
-            {
+            } else if Kind::from_extension(&path).is_some() && path.is_file() {
                 found.push(path);
             }
         }
@@ -155,15 +166,7 @@ fn change(
     let kind = Kind::of(&path);
     match kind {
         Kind::Photo => readable(&path),
-        // The player decodes it; here it only has to be a file that opens.
-        Kind::Video => std::fs::File::open(&path)
-            .and_then(|f| f.metadata())
-            .map_err(|e| e.to_string())
-            .and_then(|m| {
-                (m.is_file() && m.len() > 0)
-                    .then_some(())
-                    .ok_or_else(|| "not a video file".into())
-            }),
+        Kind::Video => video_readable(&path),
     }
     .map_err(|e| format!("{}: {e}", path.display()))?;
     edit(&mut config, &monitors, Assignment { kind, path, fit })?;
@@ -388,19 +391,52 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_gives_every_photo_in_it_and_below() {
+    fn add_to_library_accepts_videos_and_refuses_empty_videos() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let vid = clip(dir.path());
+        let empty = dir.path().join("empty.mp4");
+        std::fs::write(&empty, "").unwrap();
+        let error = add_to_library(&config, &[vid.clone(), empty]).unwrap_err();
+        assert!(error.contains("empty.mp4"), "{error}");
+        assert_eq!(load(&config).unwrap().library, [vid]);
+    }
+
+    #[test]
+    fn replacing_video_via_set_all_or_span_stops_the_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let fake = Fake::default();
+        set(&fake, &config, "DP-0", &clip(dir.path()), Fit::Fill).unwrap();
+        set_all(&fake, &config, &photo(dir.path()), Fit::Fill).unwrap();
+        assert_eq!(*fake.video.borrow(), [true, false]);
+
+        set(&fake, &config, "DP-0", &clip(dir.path()), Fit::Fill).unwrap();
+        set_span(&fake, &config, &photo(dir.path()), Fit::Fill).unwrap();
+        assert_eq!(*fake.video.borrow(), [true, false, true, false]);
+    }
+
+    #[test]
+    fn a_folder_gives_every_photo_and_video_in_it_and_below() {
         let dir = tempfile::tempdir().unwrap();
         let nested = dir.path().join("New");
         std::fs::create_dir(&nested).unwrap();
-        for name in ["b.png", "a.JPG", "clip.mp4", "notes.txt", "New/c.webp"] {
+        for name in [
+            "b.png",
+            "a.JPG",
+            "clip.mp4",
+            "notes.txt",
+            "New/c.webp",
+            "New/d.MKV",
+        ] {
             std::fs::write(dir.path().join(name), "x").unwrap();
         }
         #[cfg(unix)]
         std::os::unix::fs::symlink(dir.path(), nested.join("loop")).unwrap();
         assert_eq!(
-            photos_in(&[dir.path().to_path_buf()]).unwrap(),
-            ["New/c.webp", "a.JPG", "b.png"].map(|n| dir.path().join(n))
+            media_in(&[dir.path().to_path_buf()]).unwrap(),
+            ["New/c.webp", "New/d.MKV", "a.JPG", "b.png", "clip.mp4"].map(|n| dir.path().join(n))
         );
-        assert!(photos_in(&[dir.path().join("gone")]).is_err());
+        assert!(media_in(&[dir.path().join("gone")]).is_err());
     }
 }

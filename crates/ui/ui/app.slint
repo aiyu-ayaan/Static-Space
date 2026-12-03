@@ -10,18 +10,21 @@ export struct ScreenData {
     file: string,
     path: string,
     fit: int,
-    has-photo: bool,
+    has-wallpaper: bool,
+    is-video: bool,
     spanned: bool,
     has-preview: bool,
     preview: image,
-    // photo placement as fractions of the monitor
+    // photo or video frame placement as fractions of the monitor
     px: float, py: float, pw: float, ph: float,
 }
 
 export struct Item {
     name: string,
     path: string,
+    is-video: bool,
     readable: bool,
+    has-thumb: bool,
     thumb: image,
 }
 
@@ -327,10 +330,29 @@ export component App inherits Window {
                                     if !screen.has-preview: Muted {
                                         width: 100%;
                                         height: 100%;
-                                        text: screen.status;
+                                        text: screen.is-video && screen.file != "" ? "Video\n" + screen.file : screen.status;
                                         wrap: word-wrap;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
+                                    }
+                                    if screen.is-video: Rectangle {
+                                        x: parent.width - self.width - 7px;
+                                        y: 7px;
+                                        width: vid-tag.preferred-width;
+                                        height: vid-tag.preferred-height;
+                                        border-radius: 5px;
+                                        background: #000000b8;
+                                        vid-tag := HorizontalLayout {
+                                            padding: 3px;
+                                            padding-left: 6px;
+                                            padding-right: 6px;
+                                            Text {
+                                                text: "VIDEO";
+                                                color: white;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                            }
+                                        }
                                     }
                                     // Name tag over the picture.
                                     Rectangle {
@@ -368,21 +390,21 @@ export component App inherits Window {
                             Title { text: root.current.connector; }
                             Muted { text: root.current.resolution + (root.current.primary ? " · primary" : ""); }
                             Rectangle { height: 4px; }
-                            Label { text: root.current.has-photo ? root.current.file : root.current.status; }
-                            if root.current.has-photo: Muted { text: root.current.status; }
+                            Label { text: root.current.has-wallpaper ? root.current.file : root.current.status; }
+                            if root.current.has-wallpaper: Muted { text: root.current.status; }
                             Rectangle { height: 8px; }
                             Muted { text: "Fit"; }
                             Segmented {
                                 what: "Fit";
                                 names: ["Fill", "Fit", "Stretch", "Center"];
                                 chosen: root.current.fit;
-                                enabled: root.current.has-photo;
+                                enabled: root.current.has-wallpaper;
                                 picked(index) => { root.set-fit(index); }
                             }
                             Rectangle { height: 4px; }
                             PushButton {
                                 text: "Remove";
-                                enabled: root.current.has-photo;
+                                enabled: root.current.has-wallpaper;
                                 activated => { root.remove(); }
                             }
                         }
@@ -406,7 +428,7 @@ export component App inherits Window {
                         vertical-alignment: center;
                     }
                     Muted {
-                        text: root.busy ? "Working…" : root.library.length == 0 ? "" : root.library.length == 1 ? "1 photo" : root.library.length + " photos";
+                        text: root.busy ? "Working…" : root.library.length == 0 ? "" : root.library.length == 1 ? "1 item" : root.library.length + " items";
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
@@ -442,7 +464,7 @@ export component App inherits Window {
                     border-color: Theme.border;
                     Muted {
                         width: parent.width - 40px;
-                        text: "No photos yet. Add files or a folder, then pick one to use it.";
+                        text: "No wallpapers yet. Add files or a folder, then pick one to use it.";
                         wrap: word-wrap;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -459,17 +481,19 @@ export component App inherits Window {
                     content-width: self.visible-width;
                     content-height: ceil(root.library.length / self.columns) * (self.tile-height + self.gap) + 8px;
 
-                    for item[index] in root.library: Pressable {
-                        property <bool> in-use: root.has-selection && root.current.has-photo && root.current.path == item.path;
+                    for item[index] in root.library: tile := Pressable {
+                        property <bool> in-use: root.has-selection && root.current.has-wallpaper && root.current.path == item.path;
+                        property <bool> blocked-by-span: root.target == 2 && item.is-video;
                         x: mod(index, scroll.columns) * (scroll.tile-width + scroll.gap) + 4px;
                         y: floor(index / scroll.columns) * (scroll.tile-height + scroll.gap) + 4px;
                         width: scroll.tile-width;
                         height: scroll.tile-height;
                         radius: 10px;
                         background: Theme.surface;
-                        enabled: item.readable;
+                        enabled: item.readable && !self.blocked-by-span;
+                        opacity: self.blocked-by-span ? 45% : 1;
                         selected: self.in-use;
-                        label: !item.readable ? item.name + ", cannot be read" : self.in-use ? item.name + ", in use" : "Use " + item.name;
+                        label: !item.readable ? item.name + ", cannot be read" : self.blocked-by-span ? item.name + ", videos cannot span monitors" : self.in-use ? item.name + ", in use" : "Use " + item.name;
                         activated => { root.assign(index); }
                         // Keep the keyboard focus in view.
                         gained-focus => {
@@ -483,11 +507,18 @@ export component App inherits Window {
                         Rectangle {
                             clip: true;
                             border-radius: 10px;
-                            if item.readable: Image {
+                            if item.readable && item.has-thumb: Image {
                                 width: 100%;
                                 height: 100%;
                                 source: item.thumb;
                                 image-fit: cover;
+                            }
+                            if item.readable && !item.has-thumb: Muted {
+                                width: 100%;
+                                height: 100%;
+                                text: item.is-video ? "Video" : item.name;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
                             }
                             if !item.readable: Muted {
                                 width: 100%;
@@ -527,6 +558,25 @@ export component App inherits Window {
                                     font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
+                                }
+                            }
+                            if item.is-video: Rectangle {
+                                x: parent.width - self.width - 8px;
+                                y: 8px;
+                                width: item-vid.preferred-width;
+                                height: 20px;
+                                border-radius: 5px;
+                                background: #000000b8;
+                                item-vid := HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    Text {
+                                        text: tile.blocked-by-span ? "No span" : "VIDEO";
+                                        color: white;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
                                 }
                             }
                         }

@@ -3967,7 +3967,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "static-space"
-version = "0.1.0"
+version = "0.0.1-alpha.1"
 dependencies = [
  "image",
  "slint",
@@ -3979,7 +3979,7 @@ dependencies = [
 
 [[package]]
 name = "static-space-core"
-version = "0.1.0"
+version = "0.0.1-alpha.1"
 dependencies = [
  "image",
  "serde",
@@ -3991,7 +3991,7 @@ dependencies = [
 
 [[package]]
 name = "static-space-platform"
-version = "0.1.0"
+version = "0.0.1-alpha.1"
 dependencies = [
  "directories",
  "image",
@@ -4003,7 +4003,7 @@ dependencies = [
 
 [[package]]
 name = "static-spaced"
-version = "0.1.0"
+version = "0.0.1-alpha.1"
 dependencies = [
  "static-space-core",
  "static-space-platform",

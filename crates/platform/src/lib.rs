@@ -46,6 +46,11 @@ pub fn config_path() -> Result<PathBuf, PlatformError> {
     Ok(dirs()?.config_dir().join("config.toml"))
 }
 
+/// Where thumbnails are kept.
+pub fn cache_dir() -> Result<PathBuf, PlatformError> {
+    Ok(dirs()?.cache_dir().into())
+}
+
 fn dirs() -> Result<ProjectDirs, PlatformError> {
     ProjectDirs::from("", "", "static-space").ok_or(PlatformError::NoHome)
 }

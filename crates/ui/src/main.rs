@@ -4,10 +4,14 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
-use static_space_core::compose::{Slot, readable, slots};
-use static_space_core::config::{Assignment, Config, Fit, Kind};
-use static_space_core::monitor::Monitor;
+use static_space_core::compose::slots;
+use static_space_core::config::Fit;
 use static_space_platform::Desktop;
+
+mod actions;
+mod view;
+
+use actions::{clear, connected, load, paint, set, text};
 
 const USAGE: &str = "usage:
   static-space monitors
@@ -41,10 +45,20 @@ fn run(
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
         ["monitors"] => monitors(desktop, config_path, out),
-        ["set", connector, file] => set(desktop, config_path, connector, file, Fit::default()),
-        ["set", connector, file, "--fit", fit] => {
-            set(desktop, config_path, connector, file, parse_fit(fit)?)
-        }
+        ["set", connector, file] => set(
+            desktop,
+            config_path,
+            connector,
+            Path::new(file),
+            Fit::default(),
+        ),
+        ["set", connector, file, "--fit", fit] => set(
+            desktop,
+            config_path,
+            connector,
+            Path::new(file),
+            parse_fit(fit)?,
+        ),
         ["clear", connector] => clear(desktop, config_path, connector),
         ["apply"] => {
             let config = load(config_path)?;
@@ -80,59 +94,6 @@ fn monitors(desktop: &dyn Desktop, config_path: &Path, out: &mut dyn Write) -> R
     Ok(())
 }
 
-fn set(
-    desktop: &dyn Desktop,
-    config_path: &Path,
-    connector: &str,
-    file: &str,
-    fit: Fit,
-) -> Result<(), String> {
-    let mut config = load(config_path)?;
-    let monitors = connected(desktop)?;
-    let id = find(&monitors, connector)?.id.clone();
-    let path = std::path::absolute(file).map_err(text)?;
-    readable(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let kind = Kind::Photo;
-    config.monitor.insert(id, Assignment { kind, path, fit });
-    save(&config, config_path)?;
-    desktop.run_at_login().map_err(text)?;
-    paint(desktop, &slots(&config, &monitors))
-}
-
-fn clear(desktop: &dyn Desktop, config_path: &Path, connector: &str) -> Result<(), String> {
-    let mut config = load(config_path)?;
-    let monitors = connected(desktop)?;
-    let id = &find(&monitors, connector)?.id;
-    if config.monitor.remove(id).is_none() {
-        return Err(format!("nothing is set on {connector}"));
-    }
-    save(&config, config_path)?;
-    paint(desktop, &slots(&config, &monitors))
-}
-
-fn paint(desktop: &dyn Desktop, slots: &[Slot]) -> Result<(), String> {
-    let failures = desktop.set_photos(slots).map_err(text)?;
-    if failures.is_empty() {
-        return Ok(());
-    }
-    let lines: Vec<String> = failures
-        .iter()
-        .map(|f| format!("{}: {}", f.path.display(), f.reason))
-        .collect();
-    Err(format!("some photos were not shown\n{}", lines.join("\n")))
-}
-
-fn connected(desktop: &dyn Desktop) -> Result<Vec<Monitor>, String> {
-    desktop.monitors().map_err(text)
-}
-
-fn find<'a>(monitors: &'a [Monitor], connector: &str) -> Result<&'a Monitor, String> {
-    monitors
-        .iter()
-        .find(|m| m.connector == connector)
-        .ok_or_else(|| format!("no monitor {connector}; see `static-space monitors`"))
-}
-
 fn parse_fit(name: &str) -> Result<Fit, String> {
     match name {
         "fill" => Ok(Fit::Fill),
@@ -143,27 +104,14 @@ fn parse_fit(name: &str) -> Result<Fit, String> {
     }
 }
 
-fn load(path: &Path) -> Result<Config, String> {
-    Config::load(path).map_err(text)
-}
-
-fn save(config: &Config, path: &Path) -> Result<(), String> {
-    config
-        .save(path)
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))
-}
-
-fn text(error: impl std::fmt::Display) -> String {
-    error.to_string()
-}
-
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::cell::{Cell, RefCell};
     use std::path::PathBuf;
 
-    use static_space_core::compose::Failure;
-    use static_space_core::monitor::Rect;
+    use static_space_core::compose::{Failure, Slot};
+    use static_space_core::config::Config;
+    use static_space_core::monitor::{Monitor, Rect};
     use static_space_platform::PlatformError;
 
     use super::*;
@@ -214,13 +162,17 @@ mod tests {
         Ok(String::from_utf8(out).unwrap())
     }
 
-    fn photo(dir: &Path) -> String {
-        // A 1x1 24 bit BMP, so this crate needs no image library.
+    /// A 1x1 24 bit BMP, so this crate needs no image library.
+    pub fn bmp_bytes() -> Vec<u8> {
         let mut bmp =
             b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x18\0".to_vec();
         bmp.resize(58, 0);
+        bmp
+    }
+
+    fn photo(dir: &Path) -> String {
         let path = dir.join("p.bmp");
-        std::fs::write(&path, bmp).unwrap();
+        std::fs::write(&path, bmp_bytes()).unwrap();
         path.to_string_lossy().into_owned()
     }
 

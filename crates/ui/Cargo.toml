@@ -6,8 +6,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit-x11", "renderer-software", "accessibility"] }
 static-space-core = { version = "0.1.0", path = "../core" }
 static-space-platform = { version = "0.1.0", path = "../platform" }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[build-dependencies]
+slint-build = "1.19"

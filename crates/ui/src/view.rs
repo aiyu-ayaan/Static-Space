@@ -1,0 +1,135 @@
+//! What the window shows, built without any toolkit so it can be tested.
+
+use std::path::PathBuf;
+
+use static_space_core::config::{Config, Fit, Kind};
+use static_space_core::layout::bounding_box;
+use static_space_core::monitor::{Monitor, Rect};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Screen {
+    pub connector: String,
+    pub primary: bool,
+    /// Position and size as fractions of the whole layout.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub size: (u32, u32),
+    pub photo: Option<(PathBuf, Fit)>,
+    pub status: String,
+}
+
+pub fn screens(config: &Config, monitors: &[Monitor]) -> Vec<Screen> {
+    let Some(all) = layout(monitors) else {
+        return Vec::new();
+    };
+    let part = |from: i32, start: i32, span: u32| (from - start) as f32 / span.max(1) as f32;
+    monitors
+        .iter()
+        .map(|m| {
+            let (photo, status) = match config.monitor.get(&m.id) {
+                None => (None, "No wallpaper"),
+                Some(a) if a.kind == Kind::Video => (None, "Video is not supported yet"),
+                Some(a) => {
+                    let status = if a.path.is_file() {
+                        "Photo"
+                    } else {
+                        "File is missing"
+                    };
+                    (Some((a.path.clone(), a.fit)), status)
+                }
+            };
+            Screen {
+                connector: m.connector.clone(),
+                primary: m.primary,
+                x: part(m.rect.x, all.x, all.w),
+                y: part(m.rect.y, all.y, all.h),
+                w: m.rect.w as f32 / all.w.max(1) as f32,
+                h: m.rect.h as f32 / all.h.max(1) as f32,
+                size: (m.rect.w, m.rect.h),
+                photo,
+                status: status.into(),
+            }
+        })
+        .collect()
+}
+
+/// Width over height of the whole layout.
+pub fn aspect(monitors: &[Monitor]) -> f32 {
+    layout(monitors).map_or(1.0, |r| r.w as f32 / r.h.max(1) as f32)
+}
+
+/// Index of the monitor selected when the window opens.
+pub fn initial(monitors: &[Monitor]) -> usize {
+    monitors.iter().position(|m| m.primary).unwrap_or(0)
+}
+
+fn layout(monitors: &[Monitor]) -> Option<Rect> {
+    let rects: Vec<Rect> = monitors.iter().map(|m| m.rect).collect();
+    bounding_box(&rects)
+}
+
+#[cfg(test)]
+mod tests {
+    use static_space_core::config::Assignment;
+
+    use super::*;
+
+    fn monitor(name: &str, x: i32, w: u32, h: u32, primary: bool) -> Monitor {
+        Monitor {
+            id: format!("id-{name}"),
+            connector: name.into(),
+            rect: Rect { x, y: 0, w, h },
+            primary,
+        }
+    }
+
+    fn assigned(config: &mut Config, id: &str, kind: Kind, path: PathBuf) {
+        let fit = Fit::Fit;
+        config
+            .monitor
+            .insert(id.into(), Assignment { kind, path, fit });
+    }
+
+    #[test]
+    fn screens_are_fractions_of_the_layout() {
+        let monitors = [
+            monitor("A", -100, 100, 200, false),
+            monitor("B", 0, 300, 100, true),
+        ];
+        let got = screens(&Config::default(), &monitors);
+        assert_eq!((got[0].x, got[0].w, got[0].h), (0.0, 0.25, 1.0));
+        assert_eq!((got[1].x, got[1].w, got[1].h), (0.25, 0.75, 0.5));
+        assert_eq!(aspect(&monitors), 2.0);
+        assert_eq!(aspect(&[]), 1.0);
+        assert_eq!(initial(&monitors), 1);
+        assert_eq!(initial(&monitors[..1]), 0);
+        assert_eq!(initial(&[]), 0);
+    }
+
+    #[test]
+    fn status_is_in_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let there = dir.path().join("p.png");
+        std::fs::write(&there, "x").unwrap();
+        let monitors = ["a", "b", "c", "d"].map(|n| monitor(n, 0, 1, 1, false));
+        let mut config = Config::default();
+        assigned(&mut config, "id-a", Kind::Photo, there.clone());
+        assigned(&mut config, "id-b", Kind::Photo, dir.path().join("gone"));
+        assigned(&mut config, "id-c", Kind::Video, there.clone());
+        let got = screens(&config, &monitors);
+        let words: Vec<_> = got.iter().map(|s| s.status.as_str()).collect();
+        assert_eq!(
+            words,
+            [
+                "Photo",
+                "File is missing",
+                "Video is not supported yet",
+                "No wallpaper"
+            ]
+        );
+        assert_eq!(got[0].photo, Some((there, Fit::Fit)));
+        assert_eq!(got[2].photo, None);
+    }
+}

@@ -7,7 +7,7 @@ repository.workspace = true
 
 [dependencies]
 directories = "6.0.0"
-static-space-core = { version = "0.1.0", path = "../core" }
+static-space-core = { path = "../core" }
 thiserror = "2.0.21"
 
 [target.'cfg(target_os = "linux")'.dependencies]

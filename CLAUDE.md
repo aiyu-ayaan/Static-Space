@@ -10,6 +10,7 @@ written in Rust. The first priority is low RAM and VRAM. Licence: GPL-3.0-only.
 | Design and decisions | `development/docs/2026-12-03-static-space-design.md` |
 | Current implementation plan | `development/docs/2026-12-03-m2-video-plan.md` (video); photos UI in `2026-12-03-m5-photos-ui-plan.md`, `2026-12-03-ui-redesign.md` |
 | Task list | `development/TODO.md` |
+| Releases (commit markers, installer) | `development/docs/RELEASE.md` |
 | All other documentation | `development/docs/` |
 | Issues | `aiyu-ayaan/Static-Space`, tracked on Aiyu Dev Board (global CLAUDE.md) |
 

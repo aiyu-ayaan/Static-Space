@@ -3,16 +3,30 @@
 Photo and video wallpaper, per monitor, for Linux and Windows. Low RAM and VRAM
 come first.
 
-Today: a different photo on each monitor on GNOME X11, from a window or the
-command line, with no process left running once it is closed. Video and Windows
-support are not built yet. See [the tasks](development/TODO.md) and
+Today: a different photo or video on each monitor on GNOME X11. Photos leave no
+process running once the window is closed. Video is alpha and still being checked
+on real desktops. Windows support is not built yet. See [the tasks](development/TODO.md) and
 [the design](development/docs/2026-12-03-static-space-design.md).
 
 ![Settings window](development/docs/images/window-dark.png)
 
+## Install
+
+Ubuntu 24.04 or newer, GNOME on X11, x86_64. Installs for your user, no root.
+Only alpha builds exist so far.
+
+```sh
+sudo apt install libmpv2 libxkbcommon-x11-0 zenity
+curl -fsSL https://raw.githubusercontent.com/aiyu-ayaan/Static-Space/master/scripts/install-linux.sh | sh -s -- --channel alpha
+# ... | sh -s -- --channel alpha        again to update
+# ... | sh -s -- --uninstall            remove it; settings are kept
+```
+
+How releases are made: [RELEASE.md](development/docs/RELEASE.md).
+
 ## Use
 
-Needs a Rust toolchain, `libfontconfig1-dev` to build, and `zenity` for the file
+From source it needs a Rust toolchain, `libfontconfig1-dev` and `libmpv-dev` to build, and `zenity` for the file
 dialog. Run `static-space` with no arguments to open the window.
 
 ```sh

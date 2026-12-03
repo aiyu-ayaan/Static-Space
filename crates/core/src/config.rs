@@ -1,0 +1,127 @@
+//! The TOML config file, the single source of truth.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Photo,
+    Video,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    #[default]
+    Fill,
+    Fit,
+    Stretch,
+    Center,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assignment {
+    pub kind: Kind,
+    pub path: PathBuf,
+    #[serde(default)]
+    pub fit: Fit,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default)]
+    pub monitor: BTreeMap<String, Assignment>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read {}: {source}", path.display())]
+    Read { path: PathBuf, source: io::Error },
+    #[error("invalid config {}: {source}", path.display())]
+    Invalid {
+        path: PathBuf,
+        source: Box<toml::de::Error>,
+    },
+}
+
+impl Config {
+    /// A missing file gives the default config.
+    pub fn load(path: &Path) -> Result<Config, ConfigError> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
+            Err(source) => {
+                return Err(ConfigError::Read {
+                    path: path.into(),
+                    source,
+                });
+            }
+        };
+        toml::from_str(&text).map_err(|source| ConfigError::Invalid {
+            path: path.into(),
+            source: Box::new(source),
+        })
+    }
+
+    /// Writes a temporary file, then renames it over `path`.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let text = toml::to_string(self).map_err(io::Error::other)?;
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let temp = path.with_extension("toml.tmp");
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(temp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub/config.toml");
+        let mut config = Config::default();
+        config.monitor.insert(
+            "edid:abc".into(),
+            Assignment {
+                kind: Kind::Photo,
+                path: "/p/a b.jpg".into(),
+                fit: Fit::Center,
+            },
+        );
+        config.save(&path).unwrap();
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), config);
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1
+        );
+    }
+
+    #[test]
+    fn missing_config_is_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let loaded = Config::load(&dir.path().join("none.toml")).unwrap();
+        assert_eq!(loaded, Config::default());
+    }
+
+    #[test]
+    fn invalid_config_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "monitor = 5").unwrap();
+        let error = Config::load(&path).unwrap_err();
+        assert!(error.to_string().contains("config.toml"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "monitor = 5");
+    }
+}

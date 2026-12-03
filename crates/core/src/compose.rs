@@ -1,0 +1,268 @@
+//! Stitches one photo per monitor into the image GNOME spans over all of them.
+
+use std::path::{Path, PathBuf};
+
+use image::imageops::{self, FilterType};
+use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
+
+use crate::config::{Config, Fit, Kind};
+use crate::layout::{bounding_box, placement};
+use crate::monitor::{Monitor, Rect};
+
+/// X11 cannot address a larger screen.
+const MAX_SIDE: u32 = 32_767;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slot {
+    pub rect: Rect,
+    pub photo: Option<(PathBuf, Fit)>,
+}
+
+#[derive(Debug)]
+pub struct Failure {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ComposeError {
+    #[error("no monitors")]
+    NoMonitors,
+    #[error("monitor layout {0}x{1} is too large")]
+    TooLarge(u32, u32),
+}
+
+/// One slot per connected monitor. Entries for other monitors are ignored.
+pub fn slots(config: &Config, monitors: &[Monitor]) -> Vec<Slot> {
+    monitors
+        .iter()
+        .map(|monitor| Slot {
+            rect: monitor.rect,
+            photo: config
+                .monitor
+                .get(&monitor.id)
+                .filter(|a| a.kind == Kind::Photo)
+                .map(|a| (a.path.clone(), a.fit)),
+        })
+        .collect()
+}
+
+/// Unreadable photos leave their monitor black and are listed in the result.
+pub fn compose(slots: &[Slot]) -> Result<(RgbImage, Vec<Failure>), ComposeError> {
+    let rects: Vec<Rect> = slots.iter().map(|s| s.rect).collect();
+    let all = bounding_box(&rects).ok_or(ComposeError::NoMonitors)?;
+    if all.w > MAX_SIDE || all.h > MAX_SIDE {
+        return Err(ComposeError::TooLarge(all.w, all.h));
+    }
+    let mut canvas = RgbImage::new(all.w, all.h);
+    let mut failures = Vec::new();
+    for slot in slots {
+        let Some((path, fit)) = &slot.photo else {
+            continue;
+        };
+        match load(path) {
+            Ok(photo) => {
+                let x = i64::from(slot.rect.x) - i64::from(all.x);
+                let y = i64::from(slot.rect.y) - i64::from(all.y);
+                draw(
+                    &mut canvas,
+                    &photo,
+                    (x, y),
+                    (slot.rect.w, slot.rect.h),
+                    *fit,
+                );
+            }
+            Err(error) => failures.push(Failure {
+                path: path.clone(),
+                reason: error.to_string(),
+            }),
+        }
+    }
+    Ok((canvas, failures))
+}
+
+/// Decodes a photo and applies its EXIF rotation.
+fn load(path: &Path) -> image::ImageResult<RgbImage> {
+    let mut decoder = ImageReader::open(path)?
+        .with_guessed_format()?
+        .into_decoder()?;
+    let orientation = decoder.orientation()?;
+    let mut photo = DynamicImage::from_decoder(decoder)?;
+    photo.apply_orientation(orientation);
+    Ok(photo.into_rgb8())
+}
+
+/// Crops to the visible part before resizing, so a panorama costs no extra memory.
+fn draw(canvas: &mut RgbImage, photo: &RgbImage, at: (i64, i64), dst: (u32, u32), fit: Fit) {
+    let p = placement(photo.dimensions(), dst, fit);
+    // (offset on the monitor, visible length, source offset, source length)
+    let axis = |start: i64, size: u32, limit: u32, source: u32| {
+        let from = start.max(0);
+        let to = (start + i64::from(size)).min(i64::from(limit));
+        let scale = f64::from(source) / f64::from(size);
+        let offset = (((from - start) as f64 * scale).round() as u32).min(source - 1);
+        let length = (((to - from) as f64 * scale).round() as u32).clamp(1, source - offset);
+        (from, (to - from).max(0) as u32, offset, length)
+    };
+    let (x, w, sx, sw) = axis(p.x, p.w, dst.0, photo.width());
+    let (y, h, sy, sh) = axis(p.y, p.h, dst.1, photo.height());
+    if w == 0 || h == 0 {
+        return;
+    }
+    let crop = imageops::crop_imm(photo, sx, sy, sw, sh).to_image();
+    let scaled = if crop.dimensions() == (w, h) {
+        crop
+    } else {
+        imageops::resize(&crop, w, h, FilterType::Lanczos3)
+    };
+    imageops::replace(canvas, &scaled, at.0 + x, at.1 + y);
+}
+
+#[cfg(test)]
+mod tests {
+    use image::{ImageEncoder, Rgb, codecs::jpeg::JpegEncoder};
+
+    use super::*;
+    use crate::config::Assignment;
+
+    const RED: Rgb<u8> = Rgb([255, 0, 0]);
+    const BLUE: Rgb<u8> = Rgb([0, 0, 255]);
+    const BLACK: Rgb<u8> = Rgb([0, 0, 0]);
+
+    fn slot(x: i32, y: i32, w: u32, h: u32, photo: Option<(&Path, Fit)>) -> Slot {
+        Slot {
+            rect: Rect { x, y, w, h },
+            photo: photo.map(|(p, f)| (p.into(), f)),
+        }
+    }
+
+    fn solid(path: &Path, w: u32, h: u32, colour: Rgb<u8>) {
+        RgbImage::from_pixel(w, h, colour).save(path).unwrap();
+    }
+
+    #[test]
+    fn gaps_and_empty_slots_are_black() {
+        let dir = tempfile::tempdir().unwrap();
+        let red = dir.path().join("red.png");
+        solid(&red, 4, 4, RED);
+        let (out, failures) = compose(&[
+            slot(-10, 0, 10, 10, Some((&red, Fit::Fill))),
+            slot(5, 5, 10, 10, None),
+        ])
+        .unwrap();
+        assert!(failures.is_empty());
+        assert_eq!(out.dimensions(), (25, 15));
+        assert_eq!(*out.get_pixel(0, 0), RED);
+        assert_eq!(*out.get_pixel(9, 9), RED);
+        assert_eq!(*out.get_pixel(12, 2), BLACK);
+        assert_eq!(*out.get_pixel(20, 10), BLACK);
+        assert_eq!(*out.get_pixel(0, 12), BLACK);
+    }
+
+    #[test]
+    fn oversized_photos_do_not_bleed_and_are_cropped_centrally() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("thirds.png");
+        RgbImage::from_fn(
+            30,
+            10,
+            |x, _| if (10..20).contains(&x) { BLUE } else { RED },
+        )
+        .save(&path)
+        .unwrap();
+        for fit in [Fit::Fill, Fit::Center] {
+            let (out, _) = compose(&[
+                slot(0, 0, 10, 10, Some((&path, fit))),
+                slot(10, 0, 10, 10, None),
+            ])
+            .unwrap();
+            assert_eq!(*out.get_pixel(5, 5), BLUE, "{fit:?}");
+            assert_eq!(*out.get_pixel(12, 5), BLACK, "{fit:?}");
+        }
+    }
+
+    #[test]
+    fn missing_photo_is_reported_and_others_drawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let red = dir.path().join("red.png");
+        solid(&red, 4, 4, RED);
+        let corrupt = dir.path().join("bad.jpg");
+        std::fs::write(&corrupt, b"not a photo").unwrap();
+        let missing = dir.path().join("gone.png");
+        let (out, failures) = compose(&[
+            slot(0, 0, 4, 4, Some((&missing, Fit::Fill))),
+            slot(4, 0, 4, 4, Some((&red, Fit::Fill))),
+            slot(8, 0, 4, 4, Some((&corrupt, Fit::Fill))),
+        ])
+        .unwrap();
+        let failed: Vec<_> = failures.iter().map(|f| f.path.clone()).collect();
+        assert_eq!(failed, [missing, corrupt]);
+        assert_eq!(*out.get_pixel(5, 1), RED);
+        assert_eq!(*out.get_pixel(1, 1), BLACK);
+    }
+
+    #[test]
+    fn exif_rotated_photo_is_upright() {
+        // Stored 32x16, left red and right blue; orientation 6 means rotate 90 clockwise.
+        let stored = RgbImage::from_fn(32, 16, |x, _| if x < 16 { RED } else { BLUE });
+        let mut jpeg = Vec::new();
+        JpegEncoder::new_with_quality(&mut jpeg, 100)
+            .write_image(&stored, 32, 16, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\
+                     \x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        jpeg.splice(2..2, exif.iter().copied());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("phone.jpg");
+        std::fs::write(&path, jpeg).unwrap();
+        let (out, failures) = compose(&[slot(0, 0, 16, 32, Some((&path, Fit::Stretch)))]).unwrap();
+        assert!(failures.is_empty());
+        let top = out.get_pixel(8, 4);
+        let bottom = out.get_pixel(8, 27);
+        assert!(top[0] > 200 && top[2] < 60, "{top:?}");
+        assert!(bottom[2] > 200 && bottom[0] < 60, "{bottom:?}");
+    }
+
+    #[test]
+    fn unusable_layouts_are_errors() {
+        assert!(matches!(compose(&[]), Err(ComposeError::NoMonitors)));
+        let far = [slot(0, 0, 10, 10, None), slot(1_000_000, 0, 10, 10, None)];
+        assert!(matches!(compose(&far), Err(ComposeError::TooLarge(..))));
+    }
+
+    #[test]
+    fn unplugged_monitors_are_skipped() {
+        let mut config = Config::default();
+        for (id, kind) in [
+            ("a", Kind::Photo),
+            ("b", Kind::Video),
+            ("gone", Kind::Photo),
+        ] {
+            config.monitor.insert(
+                id.into(),
+                Assignment {
+                    kind,
+                    path: id.into(),
+                    fit: Fit::Fit,
+                },
+            );
+        }
+        let monitors = ["a", "b", "c"].map(|id| Monitor {
+            id: id.into(),
+            connector: id.into(),
+            rect: Rect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1,
+            },
+            primary: false,
+        });
+        let photos: Vec<_> = slots(&config, &monitors)
+            .into_iter()
+            .map(|s| s.photo)
+            .collect();
+        assert_eq!(photos, [Some(("a".into(), Fit::Fit)), None, None]);
+        assert_eq!(config.monitor.len(), 3);
+    }
+}

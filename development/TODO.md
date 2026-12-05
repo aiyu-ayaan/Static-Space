@@ -56,8 +56,11 @@ Photos first ([plan](docs/2026-12-03-m5-photos-ui-plan.md), [redesign](docs/2026
 
 ## M6 Windows - [#8](https://github.com/aiyu-ayaan/Static-Space/issues/8)
 
-- [ ] Per-monitor photos (`IDesktopWallpaper`)
-- [ ] Video behind icons, old and 24H2 layouts
+- [x] Per-monitor photos (`IDesktopWallpaper`), span, login `Run` key, native file dialog; builds and tests on the Windows CI runner ([#17](https://github.com/aiyu-ayaan/Static-Space/issues/17))
+- [x] Daemon on Windows: named pipe, coverage (WinEvent), lock, battery, display-off as idle, display change and Explorer restart ([#18](https://github.com/aiyu-ayaan/Static-Space/issues/18))
+- [x] Video window behind icons for the old and 24H2 layouts; player loads `libmpv-2.dll` at run time ([#19](https://github.com/aiyu-ayaan/Static-Space/issues/19))
+- [ ] Per-monitor photos checked on real Windows
+- [ ] Video behind icons checked on real Windows, old and 24H2 layouts
 - [ ] Manual checklist passed on real Windows 11 24H2
 
 ## M7 Packaging - [#9](https://github.com/aiyu-ayaan/Static-Space/issues/9)

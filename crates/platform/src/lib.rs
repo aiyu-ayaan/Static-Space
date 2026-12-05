@@ -15,9 +15,20 @@ pub mod linux_signals;
 mod linux_video;
 #[cfg(windows)]
 pub mod windows;
+#[cfg(windows)]
+pub mod windows_signals;
+#[cfg(windows)]
+mod windows_video;
 
+/// The daemon's signal watchers, with the same names on every system.
+#[cfg(target_os = "linux")]
+pub use linux_signals as signals;
 #[cfg(target_os = "linux")]
 pub use linux_video::VideoWindow;
+#[cfg(windows)]
+pub use windows_signals as signals;
+#[cfg(windows)]
+pub use windows_video::VideoWindow;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PlatformError {

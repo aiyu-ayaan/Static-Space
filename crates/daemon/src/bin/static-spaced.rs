@@ -2,7 +2,10 @@
 //! windows, watches power/coverage signals, and starts, pauses, or tears down
 //! players. Never loads a decoder or a GPU library.
 
-#[cfg(target_os = "linux")]
+// No console window on Windows; errors go to the log file the caller opened.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(any(target_os = "linux", windows))]
 fn main() -> std::process::ExitCode {
     match daemon::run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -13,18 +16,17 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() -> std::process::ExitCode {
     eprintln!("static-spaced: video is not supported on this system yet");
     std::process::ExitCode::FAILURE
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod daemon {
     use std::collections::{BTreeMap, BTreeSet};
     use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixListener;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::process::{ChildStdin, Command, Stdio};
     use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
     use std::sync::{Arc, Mutex};
@@ -36,7 +38,7 @@ mod daemon {
     use static_space_core::ipc;
     use static_space_core::monitor::Monitor;
     use static_space_core::policy::{PlaybackState, Signals, evaluate, remaining_grace_secs};
-    use static_space_platform::linux_signals::{
+    use static_space_platform::signals::{
         IdleWatcher, spawn_battery_watcher, spawn_coverage_watcher, spawn_lock_watcher,
         spawn_screen_watcher,
     };
@@ -82,7 +84,10 @@ mod daemon {
             let window = VideoWindow::open(slot.rect).map_err(|e| e.to_string())?;
             let program = std::env::current_exe()
                 .map_err(|e| e.to_string())?
-                .with_file_name("static-space-player");
+                .with_file_name(format!(
+                    "static-space-player{}",
+                    std::env::consts::EXE_SUFFIX
+                ));
             let fit = match slot.fit {
                 Fit::Fill => "fill",
                 Fit::Fit => "fit",
@@ -174,14 +179,8 @@ mod daemon {
         Ok((config, monitors, wanted))
     }
 
-    fn accept(listener: UnixListener, events: Sender<Event>) {
-        for stream in listener.incoming().flatten() {
-            for line in BufReader::new(stream).lines().map_while(Result::ok) {
-                if events.send(Event::Line(line)).is_err() {
-                    return;
-                }
-            }
-        }
+    fn accept(listener: static_spaced::Listener, events: Sender<Event>) {
+        static_spaced::read_lines(listener, |line| events.send(Event::Line(line)).is_ok());
     }
 
     /// Removes stills of earlier videos on the same monitor.
@@ -249,7 +248,7 @@ mod daemon {
 
     fn serve(events: &Sender<Event>, received: &Receiver<Event>) -> Result<(), String> {
         let epoch = Instant::now();
-        let cache = cache_dir().unwrap_or_else(|_| PathBuf::from("/tmp"));
+        let cache = cache_dir().unwrap_or_else(|_| std::env::temp_dir());
         let _ = std::fs::create_dir_all(cache.join("stills"));
 
         let shared_monitors: Arc<Mutex<Vec<Monitor>>> = Arc::default();

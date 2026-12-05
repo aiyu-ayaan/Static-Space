@@ -103,6 +103,7 @@ try {
   $link = $shell.CreateShortcut($Shortcut)
   $link.TargetPath = Join-Path $AppDir 'static-space.exe'
   $link.WorkingDirectory = $AppDir
+  $link.IconLocation = "$($link.TargetPath),0"
   $link.Description = 'Photo and video wallpaper per monitor'
   $link.Save()
   Set-UserPath $true

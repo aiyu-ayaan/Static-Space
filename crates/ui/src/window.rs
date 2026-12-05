@@ -9,7 +9,10 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use image::RgbImage;
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel, Weak};
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, VecModel,
+    Weak,
+};
 use static_space_core::compose::{
     PREVIEW_SIDE, THUMB_SIDE, Thumb, cache_key, import_thumbnail, load_cached_thumbnail, thumbnail,
     video,
@@ -72,6 +75,9 @@ pub fn open() -> Result<(), String> {
         .map_err(text)?
         .join("thumbnails");
     let app = App::new().map_err(text)?;
+    // X11 WM_CLASS: lets GNOME match the window to static-space.desktop and its icon.
+    slint::set_xdg_app_id("static-space").map_err(text)?;
+    app.set_logo(logo());
     let (jobs, inbox) = channel();
     let pending = Rc::new(Cell::new(0));
     let send = {
@@ -648,6 +654,20 @@ fn choose(folders: bool) -> Result<Vec<PathBuf>, String> {
         Some(0 | 1) => Ok(picked(&output.stdout)),
         _ => Err(format!("the file dialog failed: {}", output.status)),
     }
+}
+
+/// The app icon, for the window and the sidebar.
+fn logo() -> Image {
+    let png = include_bytes!("../../../assets/brand/icons/static-space-128.png");
+    let rgba = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .expect("the bundled icon is a valid PNG")
+        .into_rgba8();
+    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        rgba.as_raw(),
+        rgba.width(),
+        rgba.height(),
+    );
+    Image::from_rgba8(buffer)
 }
 
 #[cfg(test)]

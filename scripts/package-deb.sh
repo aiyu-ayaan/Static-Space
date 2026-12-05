@@ -19,6 +19,13 @@ mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications" \
 # Side by side: each program finds the others next to itself.
 install -m 755 "$bin/static-space" "$bin/static-spaced" "$bin/static-space-player" "$root/usr/bin/"
 install -m 644 README.md "$root/usr/share/doc/static-space/"
+# hicolor-icon-theme's dpkg trigger refreshes the icon cache.
+icons="$root/usr/share/icons/hicolor"
+for png in assets/brand/icons/static-space-*.png; do
+  size="${png##*-}"; size="${size%.png}"
+  install -D -m 644 "$png" "$icons/${size}x${size}/apps/static-space.png"
+done
+install -D -m 644 assets/brand/app-icon.svg "$icons/scalable/apps/static-space.svg"
 cat >"$root/usr/share/doc/static-space/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Static-Space
@@ -36,7 +43,8 @@ Name=Static-Space
 Comment=Photo and video wallpaper per monitor
 Exec=static-space
 TryExec=static-space
-Icon=preferences-desktop-wallpaper
+Icon=static-space
+StartupWMClass=static-space
 Terminal=false
 Categories=Utility;
 EOF

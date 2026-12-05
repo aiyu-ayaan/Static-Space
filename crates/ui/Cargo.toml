@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit-x11", "renderer-software", "accessibility"] }
 static-space-core = { path = "../core" }
 static-space-platform = { path = "../platform" }
@@ -24,4 +24,5 @@ windows = { version = "0.62.2", features = [
 tempfile = "3.27.0"
 
 [build-dependencies]
+embed-resource = "3.0.12"
 slint-build = "1.19"

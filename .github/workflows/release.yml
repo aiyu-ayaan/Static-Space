@@ -9,7 +9,7 @@
 # Two steps:
 #   1. A marker on master opens a release PR: version bumped, CHANGELOG entry written.
 #      Nothing is built.
-#   2. Merging that PR releases: the Linux tarball, then the tag and the GitHub Release.
+#   2. Merging that PR releases: the Linux tarball and .deb, the Windows zip, then the tag and the GitHub Release.
 #
 # A release that fails leaves no tag and no Release. Run the workflow by hand with mode
 # `release` to retry it.
@@ -210,9 +210,32 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  windows:
+    name: Windows zip
+    needs: plan
+    if: contains(fromJSON('["release","patch"]'), needs.plan.outputs.mode)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: cargo build --release --locked --workspace
+      - run: pwsh scripts/fetch-libmpv.ps1 -Dir target/release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: pwsh scripts/package-windows.ps1 -Out dist
+      - name: Install and use the zip
+        shell: pwsh
+        run: pwsh scripts/smoke-windows.ps1 -Zip (Get-ChildItem dist/*.zip).FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     name: Publish v${{ needs.plan.outputs.version }}
-    needs: [plan, linux]
+    needs: [plan, linux, windows]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.plan.outputs.version }}
@@ -222,8 +245,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: linux
           path: artifacts
+          merge-multiple: true
       - name: GitHub Release
         run: |
           if gh release view "v$VERSION" > /dev/null 2>&1; then
@@ -245,6 +268,16 @@ jobs:
               echo
               echo '```sh'
               echo "sudo apt install ./static-space_*_amd64.deb"
+              echo '```'
+              echo
+              echo "Windows 10 or 11 (x86_64), in PowerShell; not yet checked on real hardware, see the issue tracker:"
+              echo
+              echo '```powershell'
+              if [ "$CHANNEL" = latest ]; then
+                echo "irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/master/scripts/install-windows.ps1 | iex"
+              else
+                echo "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/master/scripts/install-windows.ps1))) -Channel $CHANNEL"
+              fi
               echo '```'
             } >> notes.md
             gh release create "v$VERSION" artifacts/* --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md \

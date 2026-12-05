@@ -65,7 +65,8 @@ Photos first ([plan](docs/2026-12-03-m5-photos-ui-plan.md), [redesign](docs/2026
 
 ## M7 Packaging - [#9](https://github.com/aiyu-ayaan/Static-Space/issues/9)
 
-- [ ] Linux package and Windows installer with licence notices
+- [x] Debian package and Windows zip with libmpv, licence notices and a per-user PowerShell installer, built and smoke-tested by the release pipeline ([#16](https://github.com/aiyu-ayaan/Static-Space/issues/16), [#20](https://github.com/aiyu-ayaan/Static-Space/issues/20))
+- [ ] Windows zip installed and used on real Windows
 
 ## Releases
 

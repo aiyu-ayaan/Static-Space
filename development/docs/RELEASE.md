@@ -51,8 +51,11 @@ The version lives in `[workspace.package]` of `Cargo.toml`; the release PR write
 `static-space-<version>-linux-x86_64.tar.gz`, made by `scripts/package-linux.sh` on Ubuntu 24.04,
 and its `.sha256`. It needs the system `libmpv2`, `libxkbcommon-x11-0` and
 `zenity`. `scripts/install-linux.sh` installs it for one
-user; `--channel stable|beta|alpha` or `--version` chooses the release. There is no Debian package
-or Windows build yet.
+user; `--channel stable|beta|alpha` or `--version` chooses the release.
+
+`static-space_<version>_amd64.deb` (version with `~` for `-`, so prereleases sort first), made by
+`scripts/package-deb.sh`, installs the programs into `/usr/bin` and declares every dependency. The
+release job installs it with apt in a clean `ubuntu:24.04` container before publishing.
 
 ## Repository setup
 

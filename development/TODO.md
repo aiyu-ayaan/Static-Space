@@ -51,7 +51,7 @@ Photos first ([plan](docs/2026-12-03-m5-photos-ui-plan.md), [redesign](docs/2026
 - [x] Video wallpapers in UI: library import (files and folders) with cached frame thumbnails, monitor previews/badges, fit/remove, span guard, and daemon teardown on photo switch (checked on a virtual display)
 - [x] Performance page enabled in sidebar: pause rules (covered, lock, battery, idle), teardown grace period, decode mode, and Pause/Resume all
 - [x] A window left open picks up config changes made elsewhere within 2 s (checked on a virtual display) ([#15](https://github.com/aiyu-ayaan/Static-Space/issues/15))
-- [ ] Debian package with every dependency, checked in a clean container
+- [x] Debian package with every dependency, checked in a clean container ([#16](https://github.com/aiyu-ayaan/Static-Space/issues/16))
 - [ ] Developer has used the window on the real desktop
 
 ## M6 Windows - [#8](https://github.com/aiyu-ayaan/Static-Space/issues/8)

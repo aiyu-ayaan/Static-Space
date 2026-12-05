@@ -189,7 +189,7 @@ jobs:
   # --- Step 2: merging that PR is the release --------------------------------
 
   linux:
-    name: Linux tarball
+    name: Linux tarball and .deb
     needs: plan
     if: contains(fromJSON('["release","patch"]'), needs.plan.outputs.mode)
     # Pinned: this runner sets the oldest glibc and the libmpv the release works with.
@@ -200,6 +200,9 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --release --locked --workspace
       - run: scripts/package-linux.sh dist
+      - run: scripts/package-deb.sh dist
+      - name: Install the .deb in a clean container
+        run: docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /dist/*.deb && ! ldd /usr/bin/static-space* | grep "not found"'
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -236,6 +239,12 @@ jobs:
               echo '```sh'
               echo "sudo apt install libmpv2 libxkbcommon-x11-0 zenity"
               echo "curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/master/scripts/install-linux.sh | sh$flags"
+              echo '```'
+              echo
+              echo "Or install the Debian package, which pulls in its dependencies:"
+              echo
+              echo '```sh'
+              echo "sudo apt install ./static-space_*_amd64.deb"
               echo '```'
             } >> notes.md
             gh release create "v$VERSION" artifacts/* --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md \

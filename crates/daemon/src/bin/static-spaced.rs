@@ -38,6 +38,7 @@ mod daemon {
     use static_space_core::policy::{PlaybackState, Signals, evaluate, remaining_grace_secs};
     use static_space_platform::linux_signals::{
         IdleWatcher, spawn_battery_watcher, spawn_coverage_watcher, spawn_lock_watcher,
+        spawn_screen_watcher,
     };
     use static_space_platform::{
         VideoWindow, cache_dir, config_path, desktop, fill_stills, socket_path, still_file,
@@ -49,6 +50,8 @@ mod daemon {
         Locked(bool),
         Battery(bool),
         Idle(bool),
+        /// Monitors were plugged, unplugged or moved.
+        Screens,
         PlayerPos(String, String),
         /// The player with this number drew its first frame.
         Ready(String, u64),
@@ -214,6 +217,11 @@ mod daemon {
         static WRITING: Mutex<()> = Mutex::new(());
         let mut photo_slots = slots(config, monitors);
         fill_stills(cache, config, monitors, &mut photo_slots);
+        // Never blacken a desktop that has nothing to show.
+        if photo_slots.iter().all(|s| s.photo.is_none()) {
+            done();
+            return;
+        }
         // Takes seconds, so it must not hold up a resume.
         thread::spawn(move || {
             if let Ok(d) = desktop() {
@@ -260,6 +268,10 @@ mod daemon {
         spawn_battery_watcher(move |on_battery| {
             let _ = bat_tx.send(Event::Battery(on_battery));
         });
+        let screens_tx = events.clone();
+        spawn_screen_watcher(move || {
+            let _ = screens_tx.send(Event::Screens);
+        });
         let idle_watcher = IdleWatcher::spawn(0, move |idle| {
             let _ = idle_tx.send(Event::Idle(idle));
         });
@@ -270,14 +282,29 @@ mod daemon {
         let mut signals = Signals::default();
         let mut started: u64 = 0;
         let mut reload = true;
+        // The stitched photo no longer fits the monitors and must be drawn again.
+        let mut restitch = false;
 
         loop {
             if reload {
                 match load_state() {
-                    Ok((_, _, wanted)) if wanted.is_empty() => break,
+                    Ok((next_config, next_monitors, wanted)) if wanted.is_empty() => {
+                        if restitch {
+                            // Exiting next, so the photo is drawn before the threads die.
+                            let (tx, rx) = channel();
+                            apply_stills(&cache, &next_config, &next_monitors, move || {
+                                let _ = tx.send(());
+                            });
+                            let _ = rx.recv();
+                        }
+                        break;
+                    }
                     Ok((next_config, next_monitors, wanted)) => {
                         config = next_config;
                         monitors = next_monitors;
+                        if restitch {
+                            apply_stills(&cache, &config, &monitors, || {});
+                        }
                         if let Ok(mut guard) = shared_monitors.lock() {
                             *guard = monitors.clone();
                         }
@@ -326,6 +353,7 @@ mod daemon {
                 }
             }
             reload = false;
+            restitch = false;
 
             let now = epoch.elapsed().as_secs();
             let mut next_timeout: Option<u64> = None;
@@ -419,6 +447,10 @@ mod daemon {
                 Event::Locked(locked) => signals.locked = locked,
                 Event::Battery(on_battery) => signals.on_battery = on_battery,
                 Event::Idle(idle) => signals.idle = idle,
+                Event::Screens => {
+                    reload = true;
+                    restitch = true;
+                }
                 Event::PlayerPos(id, pos) => {
                     if let Some(entry) = entries.get_mut(&id) {
                         entry.resume_pos = Some(pos);

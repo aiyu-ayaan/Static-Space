@@ -1,5 +1,5 @@
 //! Blocking OS signal watchers for Linux (GNOME X11): window coverage,
-//! screen lock, battery state, and user idle time. No polling timers.
+//! screen lock, battery state, user idle time and monitor changes. No polling timers.
 
 use std::collections::{BTreeSet, HashSet};
 use std::io::{BufRead, BufReader};
@@ -12,6 +12,7 @@ use std::thread;
 use static_space_core::monitor::{Monitor, Rect};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
+use x11rb::protocol::randr::{self, ConnectionExt as _};
 use x11rb::protocol::sync::{self, ConnectionExt as _, CreateAlarmAux, Int64, TESTTYPE, VALUETYPE};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, MapState, Window,
@@ -31,6 +32,38 @@ pub fn spawn_coverage_watcher(
             std::process::exit(1);
         }
     });
+}
+
+/// Calls `on_change` after monitors are plugged, unplugged, moved or rotated.
+pub fn spawn_screen_watcher(on_change: impl Fn() + Send + 'static) {
+    thread::spawn(move || {
+        if let Err(e) = watch_screens(on_change) {
+            eprintln!("static-spaced: screen watcher stopped: {e}");
+        }
+    });
+}
+
+fn watch_screens(on_change: impl Fn()) -> Result<(), Box<dyn std::error::Error>> {
+    let (c, screen_num) = x11rb::connect(None)?;
+    let root = c.setup().roots[screen_num].root;
+    c.randr_query_version(1, 5)?.reply()?;
+    c.randr_select_input(
+        root,
+        randr::NotifyMask::SCREEN_CHANGE | randr::NotifyMask::CRTC_CHANGE,
+    )?
+    .check()?;
+    loop {
+        let event = c.wait_for_event()?;
+        if matches!(
+            event,
+            Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_)
+        ) {
+            // One change arrives as a burst of events; report it once, after it settles.
+            thread::sleep(std::time::Duration::from_secs(1));
+            while c.poll_for_event()?.is_some() {}
+            on_change();
+        }
+    }
 }
 
 struct EwmhAtoms {

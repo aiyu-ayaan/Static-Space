@@ -33,6 +33,7 @@ Tick a box only when the change is made and its check has passed.
 
 ## M3 Multi-monitor and hotplug - [#5](https://github.com/aiyu-ayaan/Static-Space/issues/5)
 
+- [x] Daemon reloads on RandR screen change and redraws the stitched photo; photo-only setups have no process, so they recover at the next apply or login ([#14](https://github.com/aiyu-ayaan/Static-Space/issues/14))
 - [ ] Done: mixed photo and video; unplug and replug recovers
 
 ## M4 Power rules and teardown - [#6](https://github.com/aiyu-ayaan/Static-Space/issues/6)

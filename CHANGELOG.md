@@ -1,3 +1,10 @@
+## v0.0.1-alpha.2 (2026-12-05)
+
+- !alpha : Windows build, Debian package, hotplug and a live settings window
+- feat: Hotplug, live settings window, Debian package and Windows support (#21)
+- docs(Release) : Record the published v0.0.1-alpha.1 (#13)
+- fix(CI) : Make tempfile a dev dependency on every platform so the Windows tests compile
+
 ## v0.0.1-alpha.1 (2026-12-03)
 
 - !alpha : First public alpha with photo and video wallpaper per monitor on GNOME X11

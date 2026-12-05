@@ -1,3 +1,8 @@
+## v0.0.1-alpha.3 (2026-12-05)
+
+- !alpha : App logo and icon
+- feat(ui): App logo and icon on Linux and Windows
+
 ## v0.0.1-alpha.2 (2026-12-05)
 
 - !alpha : Windows build, Debian package, hotplug and a live settings window

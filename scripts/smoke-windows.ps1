@@ -11,8 +11,10 @@ New-Item -ItemType Directory $work | Out-Null
 function Invoke-App([string[]]$Arguments) {
   $out = Join-Path $work 'out.txt'
   $err = Join-Path $work 'err.txt'
-  $p = Start-Process -FilePath (Join-Path $app 'static-space.exe') -ArgumentList ($Arguments | ForEach-Object { '"' + $_ + '"' }) -Wait -PassThru -NoNewWindow `
+  $p = Start-Process -FilePath (Join-Path $app 'static-space.exe') -ArgumentList ($Arguments | ForEach-Object { '"' + $_ + '"' }) -PassThru -NoNewWindow `
     -RedirectStandardOutput $out -RedirectStandardError $err
+  # Not -Wait: that also waits for the video daemon the command starts, which keeps running.
+  if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "static-space $Arguments did not finish" }
   $text = (Get-Content -Raw $out) + (Get-Content -Raw $err)
   Write-Host "> static-space $Arguments (exit $($p.ExitCode))"
   Write-Host $text

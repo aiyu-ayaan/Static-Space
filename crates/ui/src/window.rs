@@ -18,8 +18,10 @@ use static_space_core::config::{Assignment, Config, DecodeMode, Fit, Kind, Perfo
 use static_space_core::layout::placement;
 use static_space_platform::Desktop;
 
+#[cfg(unix)]
+use crate::actions::picked;
 use crate::actions::{
-    add_to_library, clear, connected, load, media_in, picked, set, set_all, set_manual_pause,
+    add_to_library, clear, connected, load, media_in, set, set_all, set_manual_pause,
     set_performance, set_span, text, video_readable,
 };
 use crate::view::{Screen, aspect, initial, screens};
@@ -384,9 +386,16 @@ fn video_thumbnail(path: &Path, cache: &Path, side: u32) -> Option<Thumb> {
     thumb
 }
 
+/// A helper program that opens no console window on Windows.
+fn quiet(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000); // CREATE_NO_WINDOW
+    command
+}
+
 fn extract_video_frame(video: &Path, out: &Path, side: u32) -> bool {
     let side_arg = side.to_string();
-    if Command::new("ffmpegthumbnailer")
+    if quiet(&mut Command::new("ffmpegthumbnailer"))
         .arg("-i")
         .arg(video)
         .arg("-o")
@@ -402,7 +411,7 @@ fn extract_video_frame(video: &Path, out: &Path, side: u32) -> bool {
         return true;
     }
     let scale = format!("scale={side}:{side}:force_original_aspect_ratio=decrease");
-    Command::new("ffmpeg")
+    quiet(&mut Command::new("ffmpeg"))
         .args(["-v", "error", "-nostdin", "-y", "-i"])
         .arg(video)
         .args(["-frames:v", "1", "-vf", &scale])
@@ -554,6 +563,70 @@ fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
+#[cfg(windows)]
+fn choose(folders: bool) -> Result<Vec<PathBuf>, String> {
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoTaskMemFree,
+    };
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{
+        FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog,
+        IFileOpenDialog, SIGDN_FILESYSPATH,
+    };
+    use windows::core::{HRESULT, w};
+
+    let text = |e: windows::core::Error| format!("the file dialog failed: {e}");
+    // SAFETY: COM calls on this thread's own objects; strings COM returns are freed once read.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(text)?;
+        let mut options =
+            dialog.GetOptions().map_err(text)? | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM;
+        if folders {
+            options |= FOS_PICKFOLDERS;
+            dialog.SetTitle(w!("Add folders")).map_err(text)?;
+        } else {
+            dialog.SetTitle(w!("Add files")).map_err(text)?;
+            dialog
+                .SetFileTypes(&[
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("Photos & videos"),
+                        pszSpec: w!("*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif;*.mp4;*.mkv;*.webm;*.mov;*.m4v;*.avi"),
+                    },
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("Photos"),
+                        pszSpec: w!("*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif"),
+                    },
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("Videos"),
+                        pszSpec: w!("*.mp4;*.mkv;*.webm;*.mov;*.m4v;*.avi"),
+                    },
+                ])
+                .map_err(text)?;
+        }
+        dialog.SetOptions(options).map_err(text)?;
+        match dialog.Show(None) {
+            Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(Vec::new()),
+            other => other.map_err(text)?,
+        }
+        let items = dialog.GetResults().map_err(text)?;
+        let mut chosen = Vec::new();
+        for i in 0..items.GetCount().map_err(text)? {
+            let name = items
+                .GetItemAt(i)
+                .and_then(|item| item.GetDisplayName(SIGDN_FILESYSPATH))
+                .map_err(text)?;
+            chosen.push(PathBuf::from(name.to_string().unwrap_or_default()));
+            CoTaskMemFree(Some(name.0 as _));
+        }
+        Ok(chosen)
+    }
+}
+
+#[cfg(unix)]
 fn choose(folders: bool) -> Result<Vec<PathBuf>, String> {
     let kind: &[&str] = if folders {
         &["--directory", "--title=Add folders"]

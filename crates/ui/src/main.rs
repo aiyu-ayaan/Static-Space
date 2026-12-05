@@ -1,5 +1,8 @@
 //! `static-space`: the settings window, or a command when given arguments.
 
+// No console window behind the settings window; commands borrow the caller's console.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
@@ -24,6 +27,15 @@ const USAGE: &str = "usage:
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if !args.is_empty() {
+        // SAFETY: no pointers; fails harmlessly when started without a console.
+        let _ = unsafe {
+            windows::Win32::System::Console::AttachConsole(
+                windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
+            )
+        };
+    }
     if args.is_empty() {
         return report(window::open());
     }

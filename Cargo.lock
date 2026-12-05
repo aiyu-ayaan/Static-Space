@@ -3975,6 +3975,7 @@ dependencies = [
  "static-space-core",
  "static-space-platform",
  "tempfile",
+ "windows",
 ]
 
 [[package]]
@@ -3998,6 +3999,7 @@ dependencies = [
  "static-space-core",
  "tempfile",
  "thiserror 2.0.21",
+ "windows",
  "x11rb 0.14.0",
 ]
 

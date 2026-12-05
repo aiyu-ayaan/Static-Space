@@ -70,6 +70,7 @@ pub fn media_in(folders: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
 }
 
 /// The files `zenity` printed, one per line. Nothing when it was cancelled.
+#[cfg(unix)]
 pub fn picked(output: &[u8]) -> Vec<PathBuf> {
     output
         .split(|&byte| byte == b'\n')
@@ -82,11 +83,6 @@ pub fn picked(output: &[u8]) -> Vec<PathBuf> {
 fn path_from(bytes: &[u8]) -> PathBuf {
     use std::os::unix::ffi::OsStrExt;
     std::ffi::OsStr::from_bytes(bytes).into()
-}
-
-#[cfg(not(unix))]
-fn path_from(bytes: &[u8]) -> PathBuf {
-    String::from_utf8_lossy(bytes).into_owned().into()
 }
 
 /// A photo on one monitor.
@@ -314,12 +310,15 @@ mod tests {
     fn cancelled_dialog_adds_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("config.toml");
-        assert!(picked(b"").is_empty());
-        assert!(picked(b"\n").is_empty());
-        assert_eq!(
-            picked(b"/a b/c|d.png\n/e.jpg\n"),
-            [PathBuf::from("/a b/c|d.png"), "/e.jpg".into()]
-        );
+        #[cfg(unix)]
+        {
+            assert!(picked(b"").is_empty());
+            assert!(picked(b"\n").is_empty());
+            assert_eq!(
+                picked(b"/a b/c|d.png\n/e.jpg\n"),
+                [PathBuf::from("/a b/c|d.png"), "/e.jpg".into()]
+            );
+        }
         add_to_library(&config, &[]).unwrap();
         assert!(!config.exists());
     }

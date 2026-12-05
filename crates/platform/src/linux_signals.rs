@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use static_space_core::monitor::{Monitor, Rect};
+
+pub use crate::window_covers_monitor;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::randr::{self, ConnectionExt as _};
@@ -233,22 +235,6 @@ fn read_u32_prop(c: &RustConnection, win: Window, prop: Atom) -> Option<Vec<u32>
         .reply()
         .ok()?;
     reply.value32().map(Iterator::collect)
-}
-
-/// True when `window` covers at least half of `monitor`'s area.
-pub fn window_covers_monitor(window: Rect, monitor: Rect) -> bool {
-    let left = i64::from(window.x).max(i64::from(monitor.x));
-    let top = i64::from(window.y).max(i64::from(monitor.y));
-    let right = (i64::from(window.x) + i64::from(window.w))
-        .min(i64::from(monitor.x) + i64::from(monitor.w));
-    let bottom = (i64::from(window.y) + i64::from(window.h))
-        .min(i64::from(monitor.y) + i64::from(monitor.h));
-    if right <= left || bottom <= top {
-        return false;
-    }
-    let overlap = (right - left) * (bottom - top);
-    let monitor_area = i64::from(monitor.w) * i64::from(monitor.h);
-    monitor_area > 0 && overlap * 2 >= monitor_area
 }
 
 /// Watches GNOME ScreenSaver lock state via `gdbus monitor` (blocking).

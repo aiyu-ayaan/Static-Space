@@ -9,8 +9,10 @@ bin="${CARGO_TARGET_DIR:-target}/release"
 name="static-space-$version-linux-x86_64"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/$name" "$out"
+mkdir -p "$stage/$name/icons" "$out"
 cp "$bin/static-space" "$bin/static-spaced" "$bin/static-space-player" LICENSE README.md "$stage/$name/"
+cp assets/brand/icons/static-space-*.png "$stage/$name/icons/"
+cp assets/brand/app-icon.svg "$stage/$name/icons/static-space.svg"
 tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
 (cd "$out" && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")
 echo "$out/$name.tar.gz"

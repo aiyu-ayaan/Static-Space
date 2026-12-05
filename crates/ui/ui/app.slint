@@ -299,6 +299,7 @@ export component App inherits Window {
     in-out property <int> target;
     // True once the first snapshot has arrived.
     in property <bool> loaded;
+    in property <image> logo;
 
     property <bool> has-selection: root.selected < root.screens.length;
     property <ScreenData> current: root.screens[root.selected];
@@ -314,6 +315,7 @@ export component App inherits Window {
     callback snapshot-ready();
 
     title: "Static-Space";
+    icon: root.logo;
     min-width: 860px;
     min-height: 600px;
     preferred-width: 1100px;
@@ -337,12 +339,11 @@ export component App inherits Window {
                     padding-bottom: 18px;
                     spacing: 10px;
                     alignment: start;
-                    // Mark: a portrait and a landscape screen.
-                    Rectangle {
+                    Image {
+                        source: root.logo;
                         width: 24px;
-                        height: 20px;
-                        Rectangle { x: 0; y: 0; width: 8px; height: 20px; border-radius: 2px; border-width: 2px; border-color: Theme.muted; }
-                        Rectangle { x: 10px; y: 5px; width: 14px; height: 11px; border-radius: 2px; background: Theme.selection; }
+                        height: 24px;
+                        accessible-role: none;
                     }
                     Label {
                         text: "Static-Space";

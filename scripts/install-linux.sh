@@ -21,6 +21,8 @@ APP_DIR="$DATA_HOME/static-space/app"
 BIN="$HOME/.local/bin/static-space"
 DESKTOP_FILE="$DATA_HOME/applications/static-space.desktop"
 AUTOSTART="$CONFIG_HOME/autostart/static-space.desktop"
+ICONS="$DATA_HOME/icons/hicolor"
+ICON_SIZES="16 24 32 48 64 128 256 512"
 PROGRAMS="static-space static-spaced static-space-player"
 
 CHANNEL=stable
@@ -54,7 +56,8 @@ if [ "$UNINSTALL" -eq 1 ]; then
   if [ -f "$AUTOSTART" ] && grep -qF "$APP_DIR/static-space" "$AUTOSTART"; then rm -f "$AUTOSTART"; fi
   if [ -L "$BIN" ] && [ "$(readlink "$BIN")" = "$APP_DIR/static-space" ]; then rm -f "$BIN"; fi
   rm -rf "$APP_DIR"
-  rm -f "$DESKTOP_FILE"
+  rm -f "$DESKTOP_FILE" "$ICONS/scalable/apps/static-space.svg"
+  for size in $ICON_SIZES; do rm -f "$ICONS/${size}x$size/apps/static-space.png"; done
   refresh_menus
   echo "Static-Space is removed. Its settings are kept in $CONFIG_HOME/static-space."
   exit 0
@@ -119,6 +122,19 @@ for file in $PROGRAMS LICENSE README.md; do
 done
 for program in $PROGRAMS; do chmod 755 "$APP_DIR/$program"; done
 
+# Tarballs before 0.0.1-alpha.3 have no icons: keep the stock one for those.
+icon=preferences-desktop-wallpaper
+if [ -f "$work/x/icons/static-space.svg" ]; then
+  icon=static-space
+  mkdir -p "$ICONS/scalable/apps"
+  cp "$work/x/icons/static-space.svg" "$ICONS/scalable/apps/static-space.svg"
+  for size in $ICON_SIZES; do
+    [ -f "$work/x/icons/static-space-$size.png" ] || continue
+    mkdir -p "$ICONS/${size}x$size/apps"
+    cp "$work/x/icons/static-space-$size.png" "$ICONS/${size}x$size/apps/static-space.png"
+  done
+fi
+
 mkdir -p "$(dirname "$DESKTOP_FILE")"
 cat >"$DESKTOP_FILE" <<ENTRY
 [Desktop Entry]
@@ -127,7 +143,8 @@ Name=Static-Space
 Comment=Photo and video wallpaper per monitor
 Exec="$APP_DIR/static-space"
 TryExec=$APP_DIR/static-space
-Icon=preferences-desktop-wallpaper
+Icon=$icon
+StartupWMClass=static-space
 Terminal=false
 Categories=Utility;
 ENTRY

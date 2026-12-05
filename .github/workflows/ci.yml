@@ -18,3 +18,24 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo build
+
+  # The real install path on a Windows desktop: zip, installer, photos, video, uninstall.
+  windows-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked --workspace
+      - run: pwsh scripts/fetch-libmpv.ps1 -Dir target/release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: pwsh scripts/package-windows.ps1 -Out dist
+      - name: Make a test video
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R shinchiro/mpv-winbuild-cmake --pattern 'ffmpeg-x86_64-git-*.7z' --dir ffmpeg
+          7z e (Get-ChildItem ffmpeg/*.7z).FullName ffmpeg.exe -r -offmpeg -y | Out-Null
+          ./ffmpeg/ffmpeg.exe -v error -f lavfi -i testsrc=size=640x360:rate=30 -t 3 -pix_fmt yuv420p test.mp4
+      - run: pwsh scripts/smoke-windows.ps1 -Zip (Get-ChildItem dist/*.zip).FullName -Video (Resolve-Path test.mp4)
+        shell: pwsh

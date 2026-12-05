@@ -33,6 +33,7 @@ Tick a box only when the change is made and its check has passed.
 
 ## M3 Multi-monitor and hotplug - [#5](https://github.com/aiyu-ayaan/Static-Space/issues/5)
 
+- [x] Daemon reloads on RandR screen change and redraws the stitched photo; photo-only setups have no process, so they recover at the next apply or login ([#14](https://github.com/aiyu-ayaan/Static-Space/issues/14))
 - [ ] Done: mixed photo and video; unplug and replug recovers
 
 ## M4 Power rules and teardown - [#6](https://github.com/aiyu-ayaan/Static-Space/issues/6)
@@ -49,19 +50,23 @@ Photos first ([plan](docs/2026-12-03-m5-photos-ui-plan.md), [redesign](docs/2026
 - [x] Add whole folders (subfolders included); sharper monitor previews
 - [x] Video wallpapers in UI: library import (files and folders) with cached frame thumbnails, monitor previews/badges, fit/remove, span guard, and daemon teardown on photo switch (checked on a virtual display)
 - [x] Performance page enabled in sidebar: pause rules (covered, lock, battery, idle), teardown grace period, decode mode, and Pause/Resume all
-- [ ] A window left open does not notice changes made elsewhere
-- [ ] Debian package with every dependency, checked in a clean container
+- [x] A window left open picks up config changes made elsewhere within 2 s (checked on a virtual display) ([#15](https://github.com/aiyu-ayaan/Static-Space/issues/15))
+- [x] Debian package with every dependency, checked in a clean container ([#16](https://github.com/aiyu-ayaan/Static-Space/issues/16))
 - [ ] Developer has used the window on the real desktop
 
 ## M6 Windows - [#8](https://github.com/aiyu-ayaan/Static-Space/issues/8)
 
-- [ ] Per-monitor photos (`IDesktopWallpaper`)
-- [ ] Video behind icons, old and 24H2 layouts
+- [x] Per-monitor photos (`IDesktopWallpaper`), span, login `Run` key, native file dialog; builds and tests on the Windows CI runner ([#17](https://github.com/aiyu-ayaan/Static-Space/issues/17))
+- [x] Daemon on Windows: named pipe, coverage (WinEvent), lock, battery, display-off as idle, display change and Explorer restart ([#18](https://github.com/aiyu-ayaan/Static-Space/issues/18))
+- [x] Video window behind icons for the old and 24H2 layouts; player loads `libmpv-2.dll` at run time ([#19](https://github.com/aiyu-ayaan/Static-Space/issues/19))
+- [ ] Per-monitor photos checked on real Windows
+- [ ] Video behind icons checked on real Windows, old and 24H2 layouts
 - [ ] Manual checklist passed on real Windows 11 24H2
 
 ## M7 Packaging - [#9](https://github.com/aiyu-ayaan/Static-Space/issues/9)
 
-- [ ] Linux package and Windows installer with licence notices
+- [x] Debian package and Windows zip with libmpv, licence notices and a per-user PowerShell installer, built and smoke-tested by the release pipeline ([#16](https://github.com/aiyu-ayaan/Static-Space/issues/16), [#20](https://github.com/aiyu-ayaan/Static-Space/issues/20))
+- [ ] Windows zip installed and used on real Windows
 
 ## Releases
 

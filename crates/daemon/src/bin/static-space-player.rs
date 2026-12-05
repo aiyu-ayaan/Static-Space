@@ -1,9 +1,13 @@
 //! `static-space-player <window> <file> <fit> [decode] [start]`: draws one
 //! looping, muted video into an X11 window with libmpv. Reads line commands on
 //! stdin (`pause`, `resume`, `still <path>`, `quit`) and exits when stdin closes.
-//! Prints `ready` once the first frame is drawn.
+//! Prints `ready` once the first frame is drawn. On Windows the window is an HWND and
+//! libmpv is `libmpv-2.dll`, loaded at run time from next to the program.
 
-#[cfg(target_os = "linux")]
+// No console window on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(any(target_os = "linux", windows))]
 fn main() -> std::process::ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.len() < 3 || args.len() > 5 {
@@ -24,17 +28,16 @@ fn main() -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() -> std::process::ExitCode {
     eprintln!("static-space-player: video is not supported on this system yet");
     std::process::ExitCode::FAILURE
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod player {
     use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_void};
     use std::io::{BufRead, Write};
-    use std::os::unix::ffi::OsStrExt;
 
     /// `mpv_event`.
     #[repr(C)]
@@ -55,35 +58,118 @@ mod player {
     const PLAYBACK_RESTART: c_int = 21;
     const HOOK: c_int = 25;
 
+    #[cfg(unix)]
     unsafe extern "C" {
         fn nice(inc: c_int) -> c_int;
         fn _exit(status: c_int) -> !;
     }
 
-    #[link(name = "mpv")]
-    unsafe extern "C" {
+    /// Runs below normal priority, so foreground apps stay responsive.
+    fn lower_priority() {
+        #[cfg(unix)]
+        // SAFETY: changes only this process's priority.
+        unsafe {
+            let _ = nice(10);
+        }
+        #[cfg(windows)]
+        // SAFETY: changes only this process's priority.
+        unsafe {
+            use windows::Win32::System::Threading::{
+                BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass,
+            };
+            let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+        }
+    }
+
+    /// Ends the process without exit handlers, which would free the GPU driver
+    /// under mpv's running threads and crash. The system frees everything instead.
+    fn exit_now() -> ! {
+        #[cfg(unix)]
+        // SAFETY: ends the process without running any more code.
+        unsafe {
+            _exit(0)
+        }
+        #[cfg(windows)]
+        // SAFETY: as above.
+        unsafe {
+            use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+            let _ = TerminateProcess(GetCurrentProcess(), 0);
+            std::process::abort()
+        }
+    }
+
+    /// Declares the libmpv functions: linked on Linux, loaded from `libmpv-2.dll` on Windows,
+    /// so building needs no import library and a missing DLL is a clear error.
+    macro_rules! mpv_api {
+        ($(fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)*) => {
+            #[cfg(unix)]
+            #[link(name = "mpv")]
+            unsafe extern "C" {
+                $(fn $name($($arg: $ty),*) $(-> $ret)?;)*
+            }
+
+            #[cfg(unix)]
+            fn load_mpv() -> Result<(), String> {
+                Ok(())
+            }
+
+            #[cfg(windows)]
+            #[allow(non_snake_case)]
+            struct Api {
+                $($name: unsafe extern "C" fn($($ty),*) $(-> $ret)?,)*
+            }
+
+            #[cfg(windows)]
+            static API: std::sync::OnceLock<Api> = std::sync::OnceLock::new();
+
+            #[cfg(windows)]
+            fn load_mpv() -> Result<(), String> {
+                use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+                use windows::core::{HSTRING, PCSTR};
+                let dll = std::env::current_exe()
+                    .map_err(|e| e.to_string())?
+                    .with_file_name("libmpv-2.dll");
+                // SAFETY: loads a library by full path and reads exported function addresses,
+                // whose types are libmpv's documented C signatures.
+                unsafe {
+                    let module = LoadLibraryW(&HSTRING::from(dll.as_os_str()))
+                        .map_err(|e| format!("cannot load {}: {e}", dll.display()))?;
+                    let api = Api {
+                        $($name: {
+                            let symbol = GetProcAddress(module, PCSTR(concat!(stringify!($name), "\0").as_ptr()))
+                                .ok_or(concat!("libmpv-2.dll has no ", stringify!($name)))?;
+                            std::mem::transmute::<
+                                unsafe extern "system" fn() -> isize,
+                                unsafe extern "C" fn($($ty),*) $(-> $ret)?,
+                            >(symbol)
+                        },)*
+                    };
+                    let _ = API.set(api);
+                }
+                Ok(())
+            }
+
+            $(
+                #[cfg(windows)]
+                #[allow(clippy::too_many_arguments)]
+                unsafe fn $name($($arg: $ty),*) $(-> $ret)? {
+                    // SAFETY: `load_mpv` succeeded before any call, as `play` ensures.
+                    unsafe { (API.get().expect("libmpv is loaded").$name)($($arg),*) }
+                }
+            )*
+        };
+    }
+
+    mpv_api! {
         fn mpv_create() -> *mut c_void;
-        fn mpv_set_option_string(
-            handle: *mut c_void,
-            name: *const c_char,
-            value: *const c_char,
-        ) -> c_int;
-        fn mpv_set_property_string(
-            handle: *mut c_void,
-            name: *const c_char,
-            data: *const c_char,
-        ) -> c_int;
+        fn mpv_set_option_string(handle: *mut c_void, name: *const c_char, value: *const c_char) -> c_int;
+        fn mpv_set_property_string(handle: *mut c_void, name: *const c_char, data: *const c_char) -> c_int;
         fn mpv_get_property_string(handle: *mut c_void, name: *const c_char) -> *mut c_char;
         fn mpv_free(data: *mut c_void);
         fn mpv_initialize(handle: *mut c_void) -> c_int;
         fn mpv_command(handle: *mut c_void, args: *const *const c_char) -> c_int;
         fn mpv_wait_event(handle: *mut c_void, timeout: f64) -> *const Event;
-        fn mpv_hook_add(
-            handle: *mut c_void,
-            reply: u64,
-            name: *const c_char,
-            priority: c_int,
-        ) -> c_int;
+        fn mpv_hook_add(handle: *mut c_void, reply: u64, name: *const c_char, priority: c_int) -> c_int;
         fn mpv_hook_continue(handle: *mut c_void, id: u64) -> c_int;
         fn mpv_error_string(error: c_int) -> *const c_char;
     }
@@ -97,8 +183,8 @@ mod player {
     unsafe impl Send for MpvHandle {}
     unsafe impl Sync for MpvHandle {}
 
-    /// Chosen by measurement, see `development/docs/measurements.md`.
-    const OPTIONS: [(&str, &str); 19] = [
+    /// Chosen by measurement on Linux, see `development/docs/measurements.md`.
+    const OPTIONS: [(&str, &str); 18] = [
         ("config", "no"),
         ("load-scripts", "no"),
         ("ytdl", "no"),
@@ -115,12 +201,19 @@ mod player {
         ("msg-level", "all=error"),
         ("stop-screensaver", "no"),
         ("loop-file", "inf"),
-        // The GPU outputs cost over 300 MB of RAM here. Xv costs a third of that.
-        ("vo", "xv,x11"),
         ("demuxer-max-bytes", "8MiB"),
         ("demuxer-max-back-bytes", "0"),
     ];
 
+    /// How frames reach the screen.
+    #[cfg(unix)]
+    // The GPU outputs cost over 300 MB of RAM here. Xv costs a third of that.
+    const OUTPUT: [(&str, &str); 1] = [("vo", "xv,x11")];
+    /// shortcut: Direct3D 11 with no measurement yet; compare against `vo=direct3d` on real Windows.
+    #[cfg(windows)]
+    const OUTPUT: [(&str, &str); 2] = [("vo", "gpu"), ("gpu-api", "d3d11")];
+
+    #[cfg(unix)]
     const NVIDIA_EGL: &str = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json";
 
     fn check(code: c_int, what: &str) -> Result<(), String> {
@@ -132,10 +225,20 @@ mod player {
         Err(format!("{what}: {}", reason.to_string_lossy()))
     }
 
+    #[cfg(unix)]
     fn text(value: &OsStr) -> Result<CString, String> {
+        use std::os::unix::ffi::OsStrExt;
         CString::new(value.as_bytes()).map_err(|e| e.to_string())
     }
 
+    /// mpv takes UTF-8 on Windows.
+    #[cfg(windows)]
+    fn text(value: &OsStr) -> Result<CString, String> {
+        let value = value.to_str().ok_or("the text is not valid Unicode")?;
+        CString::new(value).map_err(|e| e.to_string())
+    }
+
+    #[cfg(unix)]
     fn decode_options(mode: Option<&OsStr>) -> Result<Vec<(&'static str, &'static str)>, String> {
         match mode.and_then(OsStr::to_str).unwrap_or("auto") {
             "auto" | "software" => Ok(vec![("hwdec", "no"), ("vd-lavc-threads", "2")]),
@@ -145,13 +248,28 @@ mod player {
         }
     }
 
+    /// Direct3D 11 decoding keeps frames on the GPU that draws them, so it costs less CPU
+    /// and RAM than copying back. Windows picks the GPU (Settings, Display, Graphics).
+    #[cfg(windows)]
+    fn decode_options(mode: Option<&OsStr>) -> Result<Vec<(&'static str, &'static str)>, String> {
+        match mode.and_then(OsStr::to_str).unwrap_or("auto") {
+            "auto" | "integrated" | "discrete" => {
+                Ok(vec![("hwdec", "d3d11va"), ("hwdec-extra-frames", "3")])
+            }
+            "software" => Ok(vec![("hwdec", "no"), ("vd-lavc-threads", "2")]),
+            _ => Err("unknown decode mode".into()),
+        }
+    }
+
     /// Above about 1080p at 30 fps, decoding on the CPU costs more than the memory it saves.
+    #[cfg(any(unix, test))]
     fn is_heavy(width: f64, height: f64, fps: f64) -> bool {
         width * height * fps > 1920.0 * 1080.0 * 31.0
     }
 
     /// Moves a heavy video to the NVIDIA GPU, before its decoder is opened.
     /// mpv falls back to Xv and the CPU when the GPU cannot be used.
+    #[cfg(unix)]
     fn use_gpu_if_heavy(mpv: MpvHandle) {
         // shortcut: first track only; pick the video track when audio comes first matters.
         let number = |name: &str| {
@@ -232,10 +350,7 @@ mod player {
                     break;
                 }
             }
-            // Exit handlers would free the GPU driver under mpv's running threads
-            // and crash. The kernel frees everything instead.
-            // SAFETY: ends the process without running any more code.
-            unsafe { _exit(0) };
+            exit_now();
         });
     }
 
@@ -247,13 +362,11 @@ mod player {
         decode: Option<&OsStr>,
         start: Option<&OsStr>,
     ) -> Result<(), String> {
-        // Lower CPU scheduling priority so foreground apps stay responsive.
-        unsafe {
-            let _ = nice(10);
-        }
+        lower_priority();
+        load_mpv()?;
         let window = window
             .to_str()
-            .filter(|w| w.parse::<u32>().is_ok())
+            .filter(|w| w.parse::<i64>().is_ok())
             .ok_or("the window must be a number")?;
         let fit = match fit.to_str() {
             Some("fill") => Some(("panscan", "1.0")),
@@ -268,9 +381,13 @@ mod player {
             .filter(|s| s.parse::<f64>().is_ok_and(|v| v > 0.0))
             .map(|s| ("start", s));
 
+        #[cfg(unix)]
         let nvidia = decode.is_none_or(|d| d == "auto")
             && std::path::Path::new(NVIDIA_EGL).exists()
             && std::path::Path::new("/proc/driver/nvidia/version").exists();
+        #[cfg(windows)]
+        let nvidia = false;
+        #[cfg(unix)]
         if nvidia {
             // Without this, EGL picks software drawing on a hybrid laptop.
             // SAFETY: no other thread exists yet.
@@ -285,6 +402,7 @@ mod player {
         for (name, value) in [("wid", window)]
             .into_iter()
             .chain(OPTIONS)
+            .chain(OUTPUT)
             .chain(decode_opts)
             .chain(fit)
             .chain(start_opt)
@@ -317,6 +435,7 @@ mod player {
             let event = unsafe { &*mpv_wait_event(mpv, -1.0) };
             let id = event.id;
             if id == HOOK {
+                #[cfg(unix)]
                 use_gpu_if_heavy(MpvHandle(mpv));
                 // SAFETY: a hook event always carries `mpv_event_hook`.
                 unsafe { mpv_hook_continue(mpv, (*event.data.cast::<Hook>()).id) };

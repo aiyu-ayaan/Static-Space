@@ -2,7 +2,10 @@
 //! windows, watches power/coverage signals, and starts, pauses, or tears down
 //! players. Never loads a decoder or a GPU library.
 
-#[cfg(target_os = "linux")]
+// No console window on Windows; errors go to the log file the caller opened.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(any(target_os = "linux", windows))]
 fn main() -> std::process::ExitCode {
     match daemon::run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -13,18 +16,17 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() -> std::process::ExitCode {
     eprintln!("static-spaced: video is not supported on this system yet");
     std::process::ExitCode::FAILURE
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod daemon {
     use std::collections::{BTreeMap, BTreeSet};
     use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixListener;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::process::{ChildStdin, Command, Stdio};
     use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
     use std::sync::{Arc, Mutex};
@@ -36,8 +38,9 @@ mod daemon {
     use static_space_core::ipc;
     use static_space_core::monitor::Monitor;
     use static_space_core::policy::{PlaybackState, Signals, evaluate, remaining_grace_secs};
-    use static_space_platform::linux_signals::{
+    use static_space_platform::signals::{
         IdleWatcher, spawn_battery_watcher, spawn_coverage_watcher, spawn_lock_watcher,
+        spawn_screen_watcher,
     };
     use static_space_platform::{
         VideoWindow, cache_dir, config_path, desktop, fill_stills, socket_path, still_file,
@@ -49,6 +52,8 @@ mod daemon {
         Locked(bool),
         Battery(bool),
         Idle(bool),
+        /// Monitors were plugged, unplugged or moved.
+        Screens,
         PlayerPos(String, String),
         /// The player with this number drew its first frame.
         Ready(String, u64),
@@ -79,7 +84,10 @@ mod daemon {
             let window = VideoWindow::open(slot.rect).map_err(|e| e.to_string())?;
             let program = std::env::current_exe()
                 .map_err(|e| e.to_string())?
-                .with_file_name("static-space-player");
+                .with_file_name(format!(
+                    "static-space-player{}",
+                    std::env::consts::EXE_SUFFIX
+                ));
             let fit = match slot.fit {
                 Fit::Fill => "fill",
                 Fit::Fit => "fit",
@@ -171,14 +179,8 @@ mod daemon {
         Ok((config, monitors, wanted))
     }
 
-    fn accept(listener: UnixListener, events: Sender<Event>) {
-        for stream in listener.incoming().flatten() {
-            for line in BufReader::new(stream).lines().map_while(Result::ok) {
-                if events.send(Event::Line(line)).is_err() {
-                    return;
-                }
-            }
-        }
+    fn accept(listener: static_spaced::Listener, events: Sender<Event>) {
+        static_spaced::read_lines(listener, |line| events.send(Event::Line(line)).is_ok());
     }
 
     /// Removes stills of earlier videos on the same monitor.
@@ -214,6 +216,11 @@ mod daemon {
         static WRITING: Mutex<()> = Mutex::new(());
         let mut photo_slots = slots(config, monitors);
         fill_stills(cache, config, monitors, &mut photo_slots);
+        // Never blacken a desktop that has nothing to show.
+        if photo_slots.iter().all(|s| s.photo.is_none()) {
+            done();
+            return;
+        }
         // Takes seconds, so it must not hold up a resume.
         thread::spawn(move || {
             if let Ok(d) = desktop() {
@@ -241,7 +248,7 @@ mod daemon {
 
     fn serve(events: &Sender<Event>, received: &Receiver<Event>) -> Result<(), String> {
         let epoch = Instant::now();
-        let cache = cache_dir().unwrap_or_else(|_| PathBuf::from("/tmp"));
+        let cache = cache_dir().unwrap_or_else(|_| std::env::temp_dir());
         let _ = std::fs::create_dir_all(cache.join("stills"));
 
         let shared_monitors: Arc<Mutex<Vec<Monitor>>> = Arc::default();
@@ -260,6 +267,10 @@ mod daemon {
         spawn_battery_watcher(move |on_battery| {
             let _ = bat_tx.send(Event::Battery(on_battery));
         });
+        let screens_tx = events.clone();
+        spawn_screen_watcher(move || {
+            let _ = screens_tx.send(Event::Screens);
+        });
         let idle_watcher = IdleWatcher::spawn(0, move |idle| {
             let _ = idle_tx.send(Event::Idle(idle));
         });
@@ -270,14 +281,29 @@ mod daemon {
         let mut signals = Signals::default();
         let mut started: u64 = 0;
         let mut reload = true;
+        // The stitched photo no longer fits the monitors and must be drawn again.
+        let mut restitch = false;
 
         loop {
             if reload {
                 match load_state() {
-                    Ok((_, _, wanted)) if wanted.is_empty() => break,
+                    Ok((next_config, next_monitors, wanted)) if wanted.is_empty() => {
+                        if restitch {
+                            // Exiting next, so the photo is drawn before the threads die.
+                            let (tx, rx) = channel();
+                            apply_stills(&cache, &next_config, &next_monitors, move || {
+                                let _ = tx.send(());
+                            });
+                            let _ = rx.recv();
+                        }
+                        break;
+                    }
                     Ok((next_config, next_monitors, wanted)) => {
                         config = next_config;
                         monitors = next_monitors;
+                        if restitch {
+                            apply_stills(&cache, &config, &monitors, || {});
+                        }
                         if let Ok(mut guard) = shared_monitors.lock() {
                             *guard = monitors.clone();
                         }
@@ -326,6 +352,7 @@ mod daemon {
                 }
             }
             reload = false;
+            restitch = false;
 
             let now = epoch.elapsed().as_secs();
             let mut next_timeout: Option<u64> = None;
@@ -419,6 +446,18 @@ mod daemon {
                 Event::Locked(locked) => signals.locked = locked,
                 Event::Battery(on_battery) => signals.on_battery = on_battery,
                 Event::Idle(idle) => signals.idle = idle,
+                Event::Screens => {
+                    reload = true;
+                    restitch = true;
+                    // An Explorer restart destroys the desktop layer the videos are drawn in.
+                    #[cfg(windows)]
+                    for entry in entries.values_mut() {
+                        if let Some(player) = entry.player.take() {
+                            player.stop();
+                        }
+                        entry.fresh = true;
+                    }
+                }
                 Event::PlayerPos(id, pos) => {
                     if let Some(entry) = entries.get_mut(&id) {
                         entry.resume_pos = Some(pos);

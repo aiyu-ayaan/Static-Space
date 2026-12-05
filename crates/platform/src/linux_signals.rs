@@ -1,5 +1,5 @@
 //! Blocking OS signal watchers for Linux (GNOME X11): window coverage,
-//! screen lock, battery state, and user idle time. No polling timers.
+//! screen lock, battery state, user idle time and monitor changes. No polling timers.
 
 use std::collections::{BTreeSet, HashSet};
 use std::io::{BufRead, BufReader};
@@ -10,8 +10,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use static_space_core::monitor::{Monitor, Rect};
+
+pub use crate::window_covers_monitor;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
+use x11rb::protocol::randr::{self, ConnectionExt as _};
 use x11rb::protocol::sync::{self, ConnectionExt as _, CreateAlarmAux, Int64, TESTTYPE, VALUETYPE};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, MapState, Window,
@@ -31,6 +34,38 @@ pub fn spawn_coverage_watcher(
             std::process::exit(1);
         }
     });
+}
+
+/// Calls `on_change` after monitors are plugged, unplugged, moved or rotated.
+pub fn spawn_screen_watcher(on_change: impl Fn() + Send + 'static) {
+    thread::spawn(move || {
+        if let Err(e) = watch_screens(on_change) {
+            eprintln!("static-spaced: screen watcher stopped: {e}");
+        }
+    });
+}
+
+fn watch_screens(on_change: impl Fn()) -> Result<(), Box<dyn std::error::Error>> {
+    let (c, screen_num) = x11rb::connect(None)?;
+    let root = c.setup().roots[screen_num].root;
+    c.randr_query_version(1, 5)?.reply()?;
+    c.randr_select_input(
+        root,
+        randr::NotifyMask::SCREEN_CHANGE | randr::NotifyMask::CRTC_CHANGE,
+    )?
+    .check()?;
+    loop {
+        let event = c.wait_for_event()?;
+        if matches!(
+            event,
+            Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_)
+        ) {
+            // One change arrives as a burst of events; report it once, after it settles.
+            thread::sleep(std::time::Duration::from_secs(1));
+            while c.poll_for_event()?.is_some() {}
+            on_change();
+        }
+    }
 }
 
 struct EwmhAtoms {
@@ -200,22 +235,6 @@ fn read_u32_prop(c: &RustConnection, win: Window, prop: Atom) -> Option<Vec<u32>
         .reply()
         .ok()?;
     reply.value32().map(Iterator::collect)
-}
-
-/// True when `window` covers at least half of `monitor`'s area.
-pub fn window_covers_monitor(window: Rect, monitor: Rect) -> bool {
-    let left = i64::from(window.x).max(i64::from(monitor.x));
-    let top = i64::from(window.y).max(i64::from(monitor.y));
-    let right = (i64::from(window.x) + i64::from(window.w))
-        .min(i64::from(monitor.x) + i64::from(monitor.w));
-    let bottom = (i64::from(window.y) + i64::from(window.h))
-        .min(i64::from(monitor.y) + i64::from(monitor.h));
-    if right <= left || bottom <= top {
-        return false;
-    }
-    let overlap = (right - left) * (bottom - top);
-    let monitor_area = i64::from(monitor.w) * i64::from(monitor.h);
-    monitor_area > 0 && overlap * 2 >= monitor_area
 }
 
 /// Watches GNOME ScreenSaver lock state via `gdbus monitor` (blocking).

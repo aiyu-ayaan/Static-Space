@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use directories::ProjectDirs;
 use static_space_core::compose::{ComposeError, Failure, Slot};
 use static_space_core::config::{Config, Fit, Kind};
-use static_space_core::monitor::Monitor;
+use static_space_core::monitor::{Monitor, Rect};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -13,11 +13,22 @@ mod linux;
 pub mod linux_signals;
 #[cfg(target_os = "linux")]
 mod linux_video;
-#[cfg(not(target_os = "linux"))]
-mod windows;
+#[cfg(windows)]
+pub mod windows;
+#[cfg(windows)]
+pub mod windows_signals;
+#[cfg(windows)]
+mod windows_video;
 
+/// The daemon's signal watchers, with the same names on every system.
+#[cfg(target_os = "linux")]
+pub use linux_signals as signals;
 #[cfg(target_os = "linux")]
 pub use linux_video::VideoWindow;
+#[cfg(windows)]
+pub use windows_signals as signals;
+#[cfg(windows)]
+pub use windows_video::VideoWindow;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PlatformError {
@@ -67,16 +78,27 @@ pub trait Desktop {
 pub fn desktop() -> Result<Box<dyn Desktop>, PlatformError> {
     #[cfg(target_os = "linux")]
     return Ok(Box::new(linux::Gnome));
-    #[cfg(not(target_os = "linux"))]
-    windows::desktop()
+    #[cfg(windows)]
+    return windows::desktop();
+    #[cfg(not(any(target_os = "linux", windows)))]
+    Err(PlatformError::Unsupported("this operating system"))
 }
 
 pub fn config_path() -> Result<PathBuf, PlatformError> {
     Ok(dirs()?.config_dir().join("config.toml"))
 }
 
+/// The daemon's named pipe: one per user, named after the config directory.
+#[cfg(windows)]
+pub fn socket_path() -> Result<PathBuf, PlatformError> {
+    let config = dirs()?.config_dir().to_path_buf();
+    let hash = fnv1a_64(config.as_os_str().as_encoded_bytes());
+    Ok(format!(r"\\.\pipe\static-space-{hash:016x}").into())
+}
+
 /// Where the daemon listens. Isolated per custom `XDG_CONFIG_HOME` so test runs
 /// never hijack the user's running daemon socket.
+#[cfg(not(windows))]
 pub fn socket_path() -> Result<PathBuf, PlatformError> {
     let base = directories::BaseDirs::new().ok_or(PlatformError::NoHome)?;
     let dir = base.runtime_dir().ok_or(PlatformError::Unsupported(
@@ -135,6 +157,22 @@ pub fn fill_stills(cache: &Path, config: &Config, monitors: &[Monitor], slots: &
             }
         }
     }
+}
+
+/// True when `window` covers at least half of `monitor`'s area.
+pub fn window_covers_monitor(window: Rect, monitor: Rect) -> bool {
+    let left = i64::from(window.x).max(i64::from(monitor.x));
+    let top = i64::from(window.y).max(i64::from(monitor.y));
+    let right = (i64::from(window.x) + i64::from(window.w))
+        .min(i64::from(monitor.x) + i64::from(monitor.w));
+    let bottom = (i64::from(window.y) + i64::from(window.h))
+        .min(i64::from(monitor.y) + i64::from(monitor.h));
+    if right <= left || bottom <= top {
+        return false;
+    }
+    let overlap = (right - left) * (bottom - top);
+    let monitor_area = i64::from(monitor.w) * i64::from(monitor.h);
+    monitor_area > 0 && overlap * 2 >= monitor_area
 }
 
 fn dirs() -> Result<ProjectDirs, PlatformError> {

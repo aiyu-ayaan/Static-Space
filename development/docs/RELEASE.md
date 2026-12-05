@@ -11,7 +11,7 @@ flowchart TD
     M -- no --> N["Nothing happens"]
     M -- "!alpha !beta !stable !fix !feat !major" --> PR["Release PR chore/release-vX<br/>version + CHANGELOG"]
     M -- "!patch" --> B
-    PR -- merge --> B["Test, build, package<br/>Linux tarball + sha256"]
+    PR -- merge --> B["Test, build, package<br/>Linux tarball, .deb, Windows zip + sha256"]
     B --> P["Publish: tag vX + GitHub Release"]
 ```
 
@@ -51,8 +51,20 @@ The version lives in `[workspace.package]` of `Cargo.toml`; the release PR write
 `static-space-<version>-linux-x86_64.tar.gz`, made by `scripts/package-linux.sh` on Ubuntu 24.04,
 and its `.sha256`. It needs the system `libmpv2`, `libxkbcommon-x11-0` and
 `zenity`. `scripts/install-linux.sh` installs it for one
-user; `--channel stable|beta|alpha` or `--version` chooses the release. There is no Debian package
-or Windows build yet.
+user; `--channel stable|beta|alpha` or `--version` chooses the release.
+
+`static-space_<version>_amd64.deb` (version with `~` for `-`, so prereleases sort first), made by
+`scripts/package-deb.sh`, installs the programs into `/usr/bin` and declares every dependency. The
+release job installs it with apt in a clean `ubuntu:24.04` container before publishing.
+
+`static-space-<version>-windows-x86_64.zip` and its `.sha256`, made on `windows-latest` by
+`scripts/package-windows.ps1`: the three programs, `libmpv-2.dll` from the newest
+[mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake) build (fetched by
+`scripts/fetch-libmpv.ps1`, named in `libmpv-BUILD.txt`), `LICENSE.txt` and
+`THIRD-PARTY-NOTICES.txt`. Before it is published, `scripts/smoke-windows.ps1` installs it on
+the runner, lists monitors, sets a photo and uninstalls; CI also plays and clears a video.
+`scripts/install-windows.ps1` installs it for one user with the same `-Channel`/`-Version`
+choices as the Linux script. Real-hardware checks are still open (M6 in `TODO.md`).
 
 ## Repository setup
 

@@ -449,6 +449,14 @@ mod daemon {
                 Event::Screens => {
                     reload = true;
                     restitch = true;
+                    // An Explorer restart destroys the desktop layer the videos are drawn in.
+                    #[cfg(windows)]
+                    for entry in entries.values_mut() {
+                        if let Some(player) = entry.player.take() {
+                            player.stop();
+                        }
+                        entry.fresh = true;
+                    }
                 }
                 Event::PlayerPos(id, pos) => {
                     if let Some(entry) = entries.get_mut(&id) {

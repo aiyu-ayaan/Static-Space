@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
+use std::time::{Duration, SystemTime};
 
 use image::RgbImage;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel, Weak};
@@ -59,6 +60,8 @@ struct Snapshot {
     aspect: f32,
     initial: usize,
     error: String,
+    /// When the config was last written, as read for this snapshot.
+    stamp: Option<SystemTime>,
 }
 
 pub fn open() -> Result<(), String> {
@@ -179,6 +182,25 @@ pub fn open() -> Result<(), String> {
         }
     });
 
+    // The config as last shown, to notice changes made elsewhere.
+    let seen: Rc<Cell<Option<SystemTime>>> = Rc::default();
+    let watch = slint::Timer::default();
+    watch.start(slint::TimerMode::Repeated, Duration::from_secs(2), {
+        let (send, seen, pending, path) = (
+            send.clone(),
+            seen.clone(),
+            pending.clone(),
+            desktop_path.clone(),
+        );
+        move || {
+            let now = stamp(&path);
+            if pending.get() == 0 && now != seen.get() {
+                seen.set(now);
+                send(Job::Refresh);
+            }
+        }
+    });
+
     // Snapshots arrive on the event loop thread, where the Rc state lives.
     let (results, outbox) = channel::<Snapshot>();
     app.on_snapshot_ready({
@@ -186,6 +208,7 @@ pub fn open() -> Result<(), String> {
         move || {
             let Some(app) = weak.upgrade() else { return };
             while let Ok(snapshot) = outbox.try_recv() {
+                seen.set(snapshot.stamp);
                 pending.set(pending.get() - 1_i32.min(pending.get()));
                 app.set_busy(pending.get() > i32::from(app.get_picking()));
                 *library.borrow_mut() = snapshot.library.iter().map(|e| e.path.clone()).collect();
@@ -258,8 +281,14 @@ fn work(
     }
 }
 
+/// When `path` was last written; `None` while it does not exist.
+fn stamp(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
 fn read(desktop: Option<&dyn Desktop>, config_path: &Path, cache: &Path) -> Snapshot {
     let mut error = String::new();
+    let config_stamp = stamp(config_path);
     let config = load(config_path).unwrap_or_else(|e| {
         error = e;
         Config::default()
@@ -276,6 +305,7 @@ fn read(desktop: Option<&dyn Desktop>, config_path: &Path, cache: &Path) -> Snap
     let has_video = video(&config, &monitors).is_some();
     let performance = config.performance.clone();
     Snapshot {
+        stamp: config_stamp,
         screens: screens(&config, &monitors, system.as_ref())
             .into_iter()
             .map(|s| {
@@ -553,6 +583,23 @@ mod tests {
 
     use super::*;
     use crate::view::Backdrop;
+
+    #[test]
+    fn stamp_changes_when_the_config_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert_eq!(stamp(&path), None);
+        std::fs::write(&path, "a").unwrap();
+        let first = stamp(&path).unwrap();
+        let later = first + Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert_eq!(stamp(&path), Some(later));
+    }
 
     #[test]
     fn refresh_keeps_the_model_while_the_row_count_holds() {

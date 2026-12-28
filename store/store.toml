@@ -1,0 +1,8 @@
+id = "static-space"
+name = "Static-Space"
+tagline = "A wallpaper for each monitor"
+category = "tools"
+website = "https://github.com/aiyu-ayaan/Static-Space"
+
+[files]
+linux = ["static-space_*_amd64.deb"]
